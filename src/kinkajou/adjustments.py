@@ -30,6 +30,17 @@ class Winsorization:
         lower: float | None = None,
         upper: float | None = None,
     ) -> None:
+        """Initialize pooled winsorization fractions.
+
+        Args:
+            fraction: Fraction to cap at both tails.
+            lower: Fraction to cap at the lower tail.
+            upper: Fraction to cap at the upper tail.
+
+        Raises:
+            ValueError: If symmetric and explicit fractions are combined, or
+                if any fraction is invalid.
+        """
         if fraction is not None and (lower is not None or upper is not None):
             raise ValueError("Use either a symmetric fraction or explicit lower and upper fractions.")
         if fraction is not None:
@@ -43,6 +54,7 @@ class Winsorization:
         self.__post_init__()
 
     def __post_init__(self) -> None:
+        """Validate the configured tail fractions."""
         if not 0.0 <= self.lower < 1.0:
             raise ValueError("Winsorization lower must be between 0 and 1.")
         if not 0.0 <= self.upper < 1.0:
@@ -85,10 +97,12 @@ class AdjustmentResult:
 
     @property
     def absolute_effect(self) -> float:
+        """Return the adjusted treatment-minus-control mean difference."""
         return float(np.mean(self.treatment) - np.mean(self.control))
 
     @property
     def relative_effect(self) -> float | None:
+        """Return the effect relative to a positive control mean, if defined."""
         return _safe_relative_effect(self.absolute_effect, self.mean_control)
 
 

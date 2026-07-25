@@ -24,6 +24,7 @@ class ExperimentData:
     frame: pl.DataFrame
 
     def __post_init__(self) -> None:
+        """Normalize and validate the unit-level frame."""
         frame = _to_polars(self.frame)
         missing = [column for column in REQUIRED_COLUMNS if column not in frame.columns]
         if missing:
@@ -68,7 +69,26 @@ class ExperimentData:
         treatment_value: Any,
         covariate_col: str | None = None,
     ) -> ExperimentData:
-        """Create normalized data from one row per experimental unit."""
+        """Create normalized data from one row per experimental unit.
+
+        Args:
+            data: Eager Narwhals-compatible, Arrow-compatible, or Polars
+                dataframe.
+            unit_col: Column containing unique experimental-unit identifiers.
+            treatment_col: Column containing arm labels.
+            outcome_col: Column containing post-period outcomes.
+            control_value: Value identifying control units.
+            treatment_value: Value identifying treatment units.
+            covariate_col: Optional column containing pre-period outcomes.
+
+        Returns:
+            Validated data with the package's normalized column names.
+
+        Raises:
+            TypeError: If `data` cannot be converted to Polars.
+            ValueError: If required columns or valid experiment arms are
+                missing, or if the unit-level contract is violated.
+        """
         frame = _to_polars(data)
         required = [unit_col, treatment_col, outcome_col]
         if covariate_col is not None:
@@ -94,13 +114,21 @@ class ExperimentData:
 
     @property
     def n_treatment(self) -> int:
+        """Return the number of treatment units."""
         return self.frame.filter(pl.col(IS_TREATMENT)).height
 
     @property
     def n_control(self) -> int:
+        """Return the number of control units."""
         return self.frame.filter(~pl.col(IS_TREATMENT)).height
 
     def arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Return outcome and covariate arrays split by experiment arm.
+
+        Returns:
+            Treatment outcomes, control outcomes, treatment covariates, and
+            control covariates, in that order.
+        """
         treatment = self.frame.filter(pl.col(IS_TREATMENT))
         control = self.frame.filter(~pl.col(IS_TREATMENT))
         y_t = treatment[POST_VALUE].to_numpy().astype(float)

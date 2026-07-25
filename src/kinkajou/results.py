@@ -10,6 +10,8 @@ import polars as pl
 
 @dataclass(frozen=True)
 class AnalysisResult:
+    """Statistical estimates and inference metadata for one analysis."""
+
     adjustments: tuple[str, ...]
     inference: str
     mean_control: float
@@ -40,6 +42,7 @@ class AnalysisResult:
     resampling_scheme: str
 
     def as_dict(self) -> dict[str, Any]:
+        """Return all result fields as a plain dictionary."""
         return {
             "adjustments": list(self.adjustments),
             "inference": self.inference,
@@ -72,41 +75,55 @@ class AnalysisResult:
         }
 
     def summary(self) -> dict[str, Any]:
+        """Return a serializable summary of the analysis."""
         return self.as_dict()
 
     def to_polars(self) -> pl.DataFrame:
+        """Return the analysis as a one-row Polars dataframe."""
         return pl.DataFrame([self.as_dict()])
 
     def to_pandas(self) -> Any:
+        """Return the analysis as a one-row pandas dataframe."""
         return self.to_polars().to_pandas()
 
 
 @dataclass(frozen=True)
 class PowerResult:
+    """Power estimates for one or more per-arm sample sizes."""
+
     rows: list[dict[str, Any]]
 
     def as_dicts(self) -> list[dict[str, Any]]:
+        """Return a shallow copy of the power-result rows."""
         return list(self.rows)
 
     def to_polars(self) -> pl.DataFrame:
+        """Return the power estimates as a Polars dataframe."""
         return pl.DataFrame(self.rows)
 
     def to_pandas(self) -> Any:
+        """Return the power estimates as a pandas dataframe."""
         return self.to_polars().to_pandas()
 
 
 @dataclass(frozen=True)
 class AdjustmentComparisonResult:
+    """Analysis results for multiple adjustment strategies."""
+
     results: list[AnalysisResult]
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the comparison as a nested plain dictionary."""
         return {"results": [result.as_dict() for result in self.results]}
 
     def summary(self) -> list[dict[str, Any]]:
+        """Return one serializable summary per adjustment strategy."""
         return [result.as_dict() for result in self.results]
 
     def to_polars(self) -> pl.DataFrame:
+        """Return one Polars row per adjustment strategy."""
         return pl.DataFrame(self.summary())
 
     def to_pandas(self) -> Any:
+        """Return one pandas row per adjustment strategy."""
         return self.to_polars().to_pandas()

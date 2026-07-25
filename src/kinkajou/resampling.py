@@ -20,6 +20,8 @@ from kinkajou.stats import studentized_mean_difference, validate_groups
 
 @dataclass(frozen=True)
 class BootstrapResult:
+    """Confidence intervals and relative-effect diagnostics from a bootstrap."""
+
     absolute_ci_low: float
     absolute_ci_high: float
     relative_ci_low: float | None
@@ -31,6 +33,8 @@ class BootstrapResult:
 
 @dataclass(frozen=True)
 class PermutationResult:
+    """P-value and observed statistic from a permutation test."""
+
     p_value: float
     observed_statistic: float
 
