@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "kinkajou"
 version = "0.0.1"
-description = "A Python package for fast, robust, and easy-to-use analysis of experiments. It focuses on frequentist methods such as permutation tests and bootstrap inference, with support for scalable execution on large datasets."
+description = "Bootstrap and permutation analysis for randomized experiments with lazy warehouse-side unit construction."
 readme = "README.md"
 authors = [
   {name = "Yannick Stadtfeld", email = "yannick.stadtfeld@gmail.com"}
@@ -55,7 +55,7 @@ docs = [
 
 [project.urls]
 bugs = "https://github.com/yann1cks/kinkajou/issues"
-changelog = "https://github.com/yann1cks/kinkajou/releases"
+changelog = "https://github.com/yann1cks/kinkajou/blob/main/CHANGELOG.md"
 documentation = "https://yann1cks.github.io/kinkajou/"
 homepage = "https://github.com/yann1cks/kinkajou"
 
@@ -77,18 +77,29 @@ select = [
     "F",   # Pyflakes
     "I",   # isort
     "B",   # flake8-bugbear
+    "D",   # pydocstyle
     "UP",  # pyupgrade
 ]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["D"]
+
+[tool.ruff.format]
+docstring-code-format = true
+docstring-code-line-length = "dynamic"
 
 [tool.coverage.run]
 branch = true
 parallel = true
-source = ["src/", "tests/"]
+source = ["src/"]
 
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-fail_under = 50
+fail_under = 75
 exclude_also = [
     "if TYPE_CHECKING:",
     "if typing.TYPE_CHECKING:",

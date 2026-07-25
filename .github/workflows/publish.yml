@@ -1,9 +1,9 @@
 name: Publish to PyPI
 
 on:
-  push:
-    tags:
-      - "v*"
+  release:
+    types:
+      - published
 
 permissions: {}
 
@@ -13,6 +13,7 @@ concurrency:
 jobs:
   build:
     name: Build distribution
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -23,6 +24,9 @@ jobs:
       - uses: astral-sh/setup-uv@eac588ad8def6316056a12d4907a9d4d84ff7a3b # v7.3.0
         with:
           enable-cache: false
+
+      - name: Verify release tag
+        run: test "${GITHUB_REF_NAME}" = "v$(uv version --short)"
 
       - name: Build
         run: uv build
@@ -45,7 +49,7 @@ jobs:
     # and restrict deployment to v* tags.
     environment:
       name: pypi
-      url: https://pypi.org/p/kinakajou
+      url: https://pypi.org/p/kinkajou
     steps:
       - name: Download distribution
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
