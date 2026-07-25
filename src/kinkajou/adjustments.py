@@ -61,6 +61,15 @@ type AdjustmentInput = Adjustment | str | Sequence[Adjustment | str] | None
 
 
 @dataclass(frozen=True)
+class FittedWinsorization:
+    """Numeric cutoffs fitted from the pooled observed outcomes."""
+
+    adjustment: Winsorization
+    lower_value: float | None
+    upper_value: float | None
+
+
+@dataclass(frozen=True)
 class AdjustmentResult:
     """Adjusted arrays and the quantities needed to interpret their effect."""
 
@@ -68,8 +77,6 @@ class AdjustmentResult:
     control: np.ndarray
     mean_treatment: float
     mean_control: float
-    unadjusted_absolute_effect: float
-    unadjusted_relative_effect: float | None
     cuped_theta: float | None
     winsorization_lower_fraction: float | None
     winsorization_upper_fraction: float | None
@@ -128,6 +135,8 @@ def apply_adjustments(
     pre_treatment: np.ndarray,
     pre_control: np.ndarray,
     adjustments: tuple[Adjustment, ...],
+    *,
+    fitted_winsorization: FittedWinsorization | None = None,
 ) -> AdjustmentResult:
     """Fit and apply an ordered adjustment pipeline to one sample."""
     y_t = np.asarray(y_treatment, dtype=float).copy()
@@ -145,7 +154,12 @@ def apply_adjustments(
 
     for adjustment in adjustments:
         if isinstance(adjustment, Winsorization):
-            y_t, y_c, lower_value, upper_value = _winsorize_groups(y_t, y_c, adjustment)
+            fitted = fitted_winsorization or fit_winsorization(y_t, y_c, adjustments)
+            if fitted is None or fitted.adjustment != adjustment:
+                raise ValueError("Fitted winsorization does not match the requested adjustment.")
+            y_t, y_c = apply_fitted_winsorization(y_t, y_c, fitted)
+            lower_value = fitted.lower_value
+            upper_value = fitted.upper_value
             lower_fraction = adjustment.lower
             upper_fraction = adjustment.upper
             report_y_t = y_t
@@ -155,14 +169,11 @@ def apply_adjustments(
 
     mean_treatment = float(np.mean(report_y_t))
     mean_control = float(np.mean(report_y_c))
-    unadjusted_absolute = mean_treatment - mean_control
     return AdjustmentResult(
         treatment=y_t,
         control=y_c,
         mean_treatment=mean_treatment,
         mean_control=mean_control,
-        unadjusted_absolute_effect=unadjusted_absolute,
-        unadjusted_relative_effect=_safe_relative_effect(unadjusted_absolute, mean_control),
         cuped_theta=cuped_theta,
         winsorization_lower_fraction=lower_fraction,
         winsorization_upper_fraction=upper_fraction,
@@ -171,27 +182,49 @@ def apply_adjustments(
     )
 
 
-def _winsorize_groups(
+def fit_winsorization(
     y_treatment: np.ndarray,
     y_control: np.ndarray,
-    adjustment: Winsorization,
-) -> tuple[np.ndarray, np.ndarray, float | None, float | None]:
+    adjustments: tuple[Adjustment, ...],
+) -> FittedWinsorization | None:
+    """Fit a common winsorization cutoff from pooled observed outcomes."""
+    adjustment = next((value for value in adjustments if isinstance(value, Winsorization)), None)
+    if adjustment is None:
+        return None
+
     pooled = np.concatenate([y_treatment, y_control])
-    lower_value = float(np.quantile(pooled, adjustment.lower)) if adjustment.lower > 0 else None
-    upper_value = float(np.quantile(pooled, 1.0 - adjustment.upper)) if adjustment.upper > 0 else None
-    lower_bound = lower_value if lower_value is not None else -np.inf
-    upper_bound = upper_value if upper_value is not None else np.inf
-    return (
-        np.clip(y_treatment, lower_bound, upper_bound),
-        np.clip(y_control, lower_bound, upper_bound),
-        lower_value,
-        upper_value,
+    levels: list[float] = []
+    if adjustment.lower > 0:
+        levels.append(adjustment.lower)
+    if adjustment.upper > 0:
+        levels.append(1.0 - adjustment.upper)
+    values = iter(np.atleast_1d(np.quantile(pooled, levels)).tolist()) if levels else iter(())
+    lower_value = float(next(values)) if adjustment.lower > 0 else None
+    upper_value = float(next(values)) if adjustment.upper > 0 else None
+    return FittedWinsorization(
+        adjustment=adjustment,
+        lower_value=lower_value,
+        upper_value=upper_value,
     )
 
 
+def apply_fitted_winsorization(
+    y_treatment: np.ndarray,
+    y_control: np.ndarray,
+    fitted: FittedWinsorization,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apply already-fitted common cutoffs to treatment and control."""
+    lower_bound = fitted.lower_value if fitted.lower_value is not None else -np.inf
+    upper_bound = fitted.upper_value if fitted.upper_value is not None else np.inf
+    return np.clip(y_treatment, lower_bound, upper_bound), np.clip(y_control, lower_bound, upper_bound)
+
+
+def resampled_adjustments(adjustments: tuple[Adjustment, ...]) -> tuple[Adjustment, ...]:
+    """Return adjustments whose parameters must be refitted in each resample."""
+    return tuple(value for value in adjustments if not isinstance(value, Winsorization))
+
+
 def _safe_relative_effect(absolute_effect: float, control_mean: float) -> float | None:
-    scale = max(1.0, abs(control_mean))
-    tolerance = 64.0 * np.finfo(float).eps * scale
-    if control_mean <= tolerance:
+    if control_mean <= 0.0:
         return None
     return float(absolute_effect / control_mean)

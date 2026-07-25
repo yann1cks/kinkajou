@@ -14,8 +14,6 @@ class AnalysisResult:
     inference: str
     mean_control: float
     mean_treatment: float
-    unadjusted_absolute_effect: float
-    unadjusted_relative_effect: float | None
     absolute_effect: float
     relative_effect: float | None
     absolute_ci_low: float | None
@@ -24,6 +22,7 @@ class AnalysisResult:
     relative_ci_high: float | None
     relative_effect_status: str
     invalid_relative_resamples: int
+    invalid_relative_resample_fraction: float
     test_statistic: float | None
     p_value: float | None
     cuped_theta: float | None
@@ -36,6 +35,9 @@ class AnalysisResult:
     n_treatment: int
     n_control: int
     seed: int | None
+    alternative: str
+    interval_method: str | None
+    resampling_scheme: str
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -43,8 +45,6 @@ class AnalysisResult:
             "inference": self.inference,
             "mean_control": self.mean_control,
             "mean_treatment": self.mean_treatment,
-            "unadjusted_absolute_effect": self.unadjusted_absolute_effect,
-            "unadjusted_relative_effect": self.unadjusted_relative_effect,
             "absolute_effect": self.absolute_effect,
             "relative_effect": self.relative_effect,
             "absolute_ci_low": self.absolute_ci_low,
@@ -53,6 +53,7 @@ class AnalysisResult:
             "relative_ci_high": self.relative_ci_high,
             "relative_effect_status": self.relative_effect_status,
             "invalid_relative_resamples": self.invalid_relative_resamples,
+            "invalid_relative_resample_fraction": self.invalid_relative_resample_fraction,
             "test_statistic": self.test_statistic,
             "p_value": self.p_value,
             "cuped_theta": self.cuped_theta,
@@ -65,6 +66,9 @@ class AnalysisResult:
             "n_treatment": self.n_treatment,
             "n_control": self.n_control,
             "seed": self.seed,
+            "alternative": self.alternative,
+            "interval_method": self.interval_method,
+            "resampling_scheme": self.resampling_scheme,
         }
 
     def summary(self) -> dict[str, Any]:

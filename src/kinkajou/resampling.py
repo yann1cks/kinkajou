@@ -6,7 +6,15 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from kinkajou.adjustments import Adjustment, AdjustmentResult, apply_adjustments
+from kinkajou.adjustments import (
+    Adjustment,
+    AdjustmentResult,
+    FittedWinsorization,
+    apply_adjustments,
+    apply_fitted_winsorization,
+    fit_winsorization,
+    resampled_adjustments,
+)
 from kinkajou.stats import studentized_mean_difference, validate_groups
 
 
@@ -18,6 +26,7 @@ class BootstrapResult:
     relative_ci_high: float | None
     relative_effect_status: str
     invalid_relative_resamples: int
+    invalid_relative_resample_fraction: float
 
 
 @dataclass(frozen=True)
@@ -36,12 +45,17 @@ def bootstrap_effects(
     n_resamples: int,
     alpha: float,
     seed: int | None,
+    fitted_winsorization: FittedWinsorization | None = None,
 ) -> BootstrapResult:
-    """Bootstrap treatment and control independently and refit adjustments."""
+    """Bootstrap arms independently and refit only sample-fitted adjustments."""
     rng = np.random.default_rng(seed)
     y_t, y_c = validate_groups(y_treatment, y_control)
     pre_t = np.asarray(pre_treatment, dtype=float)
     pre_c = np.asarray(pre_control, dtype=float)
+    fitted = fitted_winsorization or fit_winsorization(y_t, y_c, adjustments)
+    if fitted is not None:
+        y_t, y_c = apply_fitted_winsorization(y_t, y_c, fitted)
+    sample_adjustments = resampled_adjustments(adjustments)
     absolute_estimates = np.empty(n_resamples, dtype=float)
     relative_estimates = np.empty(n_resamples, dtype=float)
     control_means = np.empty(n_resamples, dtype=float)
@@ -54,7 +68,7 @@ def bootstrap_effects(
             y_c[c_idx],
             pre_t[t_idx],
             pre_c[c_idx],
-            adjustments,
+            sample_adjustments,
         )
         absolute_estimates[index] = estimate.absolute_effect
         control_means[index] = estimate.mean_control
@@ -62,19 +76,26 @@ def bootstrap_effects(
 
     absolute_low, absolute_high = np.quantile(absolute_estimates, [alpha / 2.0, 1.0 - alpha / 2.0])
     invalid_relative = int(np.isnan(relative_estimates).sum())
-    control_low, control_high = np.quantile(control_means, [alpha / 2.0, 1.0 - alpha / 2.0])
-    if invalid_relative or control_low <= 0.0 <= control_high:
+    invalid_relative_fraction = invalid_relative / n_resamples
+    control_low = float(np.quantile(control_means, alpha / 2.0))
+    valid_relative = relative_estimates[~np.isnan(relative_estimates)]
+    if control_low <= 0.0 or valid_relative.size == 0:
         relative_low = None
         relative_high = None
         relative_status = "unstable_control_mean"
     else:
         relative_low_value, relative_high_value = np.quantile(
-            relative_estimates,
+            valid_relative,
             [alpha / 2.0, 1.0 - alpha / 2.0],
         )
-        relative_low = float(relative_low_value)
-        relative_high = float(relative_high_value)
-        relative_status = "ok"
+        if np.isfinite(relative_low_value) and np.isfinite(relative_high_value):
+            relative_low = float(relative_low_value)
+            relative_high = float(relative_high_value)
+            relative_status = "ok"
+        else:
+            relative_low = None
+            relative_high = None
+            relative_status = "unstable_control_mean"
 
     return BootstrapResult(
         absolute_ci_low=float(absolute_low),
@@ -83,6 +104,7 @@ def bootstrap_effects(
         relative_ci_high=relative_high,
         relative_effect_status=relative_status,
         invalid_relative_resamples=invalid_relative,
+        invalid_relative_resample_fraction=invalid_relative_fraction,
     )
 
 
@@ -96,15 +118,20 @@ def permutation_p_value(
     alternative: str,
     n_resamples: int,
     seed: int | None,
+    fitted_winsorization: FittedWinsorization | None = None,
 ) -> PermutationResult:
-    """Permute complete unit records and refit adjustments in every sample."""
+    """Permute unit records while keeping pooled outcome transformations fixed."""
     if alternative not in {"two-sided", "greater", "less"}:
         raise ValueError("Invalid alternative. Expected 'two-sided', 'greater', or 'less'.")
     rng = np.random.default_rng(seed)
     y_t, y_c = validate_groups(y_treatment, y_control)
     pre_t = np.asarray(pre_treatment, dtype=float)
     pre_c = np.asarray(pre_control, dtype=float)
-    observed_estimate = apply_adjustments(y_t, y_c, pre_t, pre_c, adjustments)
+    fitted = fitted_winsorization or fit_winsorization(y_t, y_c, adjustments)
+    if fitted is not None:
+        y_t, y_c = apply_fitted_winsorization(y_t, y_c, fitted)
+    sample_adjustments = resampled_adjustments(adjustments)
+    observed_estimate = apply_adjustments(y_t, y_c, pre_t, pre_c, sample_adjustments)
     observed = studentized_mean_difference(observed_estimate.treatment, observed_estimate.control)
     pooled_y = np.concatenate([y_t, y_c])
     pooled_pre = np.concatenate([pre_t, pre_c])
@@ -120,7 +147,7 @@ def permutation_p_value(
             pooled_y[control_indices],
             pooled_pre[treatment_indices],
             pooled_pre[control_indices],
-            adjustments,
+            sample_adjustments,
         )
         permuted = studentized_mean_difference(estimate.treatment, estimate.control)
         if alternative == "two-sided" and abs(permuted) >= abs(observed):
