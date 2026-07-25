@@ -1,0 +1,197 @@
+"""Composable outcome and covariate adjustments."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from kinkajou.cuped import cuped_adjust
+
+
+@dataclass(frozen=True, init=False)
+class Winsorization:
+    """Cap a common fraction of the pooled outcome distribution at each tail.
+
+    ``lower`` and ``upper`` are fractions in ``[0, 1)``. For example,
+    ``Winsorization(lower=0.0, upper=0.01)`` caps both treatment and control
+    outcomes at the pooled 99th percentile. ``Winsorization(0.01)`` is a
+    symmetric shorthand that caps both tails at one percent.
+    """
+
+    lower: float
+    upper: float
+
+    def __init__(
+        self,
+        fraction: float | None = None,
+        *,
+        lower: float | None = None,
+        upper: float | None = None,
+    ) -> None:
+        if fraction is not None and (lower is not None or upper is not None):
+            raise ValueError("Use either a symmetric fraction or explicit lower and upper fractions.")
+        if fraction is not None:
+            lower_value = fraction
+            upper_value = fraction
+        else:
+            lower_value = 0.0 if lower is None else lower
+            upper_value = 0.0 if upper is None else upper
+        object.__setattr__(self, "lower", lower_value)
+        object.__setattr__(self, "upper", upper_value)
+        self.__post_init__()
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.lower < 1.0:
+            raise ValueError("Winsorization lower must be between 0 and 1.")
+        if not 0.0 <= self.upper < 1.0:
+            raise ValueError("Winsorization upper must be between 0 and 1.")
+        if self.lower + self.upper >= 1.0:
+            raise ValueError("Winsorization lower and upper fractions must sum to less than 1.")
+
+
+@dataclass(frozen=True)
+class Cuped:
+    """Apply CUPED with the variance-optimal weighted within-arm coefficient."""
+
+
+type Adjustment = Winsorization | Cuped
+type AdjustmentInput = Adjustment | str | Sequence[Adjustment | str] | None
+
+
+@dataclass(frozen=True)
+class AdjustmentResult:
+    """Adjusted arrays and the quantities needed to interpret their effect."""
+
+    treatment: np.ndarray
+    control: np.ndarray
+    mean_treatment: float
+    mean_control: float
+    unadjusted_absolute_effect: float
+    unadjusted_relative_effect: float | None
+    cuped_theta: float | None
+    winsorization_lower_fraction: float | None
+    winsorization_upper_fraction: float | None
+    winsorization_lower_value: float | None
+    winsorization_upper_value: float | None
+
+    @property
+    def absolute_effect(self) -> float:
+        return float(np.mean(self.treatment) - np.mean(self.control))
+
+    @property
+    def relative_effect(self) -> float | None:
+        return _safe_relative_effect(self.absolute_effect, self.mean_control)
+
+
+def normalize_adjustments(adjustment: AdjustmentInput) -> tuple[Adjustment, ...]:
+    """Normalize convenience forms into a validated ordered adjustment tuple."""
+    if adjustment is None:
+        values: list[Adjustment | str] = []
+    elif isinstance(adjustment, (str, Winsorization, Cuped)):
+        values = [adjustment]
+    elif isinstance(adjustment, Sequence):
+        values = list(adjustment)
+    else:
+        raise TypeError("adjustment must be None, an adjustment object, 'cuped', or a list of adjustments.")
+
+    normalized: list[Adjustment] = []
+    for value in values:
+        if isinstance(value, str):
+            if value == "cuped":
+                normalized.append(Cuped())
+            else:
+                raise ValueError("Unknown adjustment. Expected 'cuped' or an adjustment object.")
+        elif isinstance(value, (Winsorization, Cuped)):
+            normalized.append(value)
+        else:
+            raise TypeError("Adjustment lists may only contain adjustment objects or 'cuped'.")
+
+    if sum(isinstance(value, Winsorization) for value in normalized) > 1:
+        raise ValueError("At most one Winsorization adjustment may be applied.")
+    if sum(isinstance(value, Cuped) for value in normalized) > 1:
+        raise ValueError("At most one Cuped adjustment may be applied.")
+    if any(isinstance(value, Cuped) for value in normalized[:-1]):
+        raise ValueError("Cuped must be the final adjustment in the adjustment list.")
+    return tuple(normalized)
+
+
+def adjustment_names(adjustments: tuple[Adjustment, ...]) -> tuple[str, ...]:
+    """Return stable public names for an adjustment pipeline."""
+    return tuple("winsorization" if isinstance(value, Winsorization) else "cuped" for value in adjustments)
+
+
+def apply_adjustments(
+    y_treatment: np.ndarray,
+    y_control: np.ndarray,
+    pre_treatment: np.ndarray,
+    pre_control: np.ndarray,
+    adjustments: tuple[Adjustment, ...],
+) -> AdjustmentResult:
+    """Fit and apply an ordered adjustment pipeline to one sample."""
+    y_t = np.asarray(y_treatment, dtype=float).copy()
+    y_c = np.asarray(y_control, dtype=float).copy()
+    pre_t = np.asarray(pre_treatment, dtype=float)
+    pre_c = np.asarray(pre_control, dtype=float)
+
+    lower_value: float | None = None
+    upper_value: float | None = None
+    lower_fraction: float | None = None
+    upper_fraction: float | None = None
+    cuped_theta: float | None = None
+    report_y_t = y_t
+    report_y_c = y_c
+
+    for adjustment in adjustments:
+        if isinstance(adjustment, Winsorization):
+            y_t, y_c, lower_value, upper_value = _winsorize_groups(y_t, y_c, adjustment)
+            lower_fraction = adjustment.lower
+            upper_fraction = adjustment.upper
+            report_y_t = y_t
+            report_y_c = y_c
+        elif isinstance(adjustment, Cuped):
+            y_t, y_c, cuped_theta = cuped_adjust(y_t, y_c, pre_t, pre_c)
+
+    mean_treatment = float(np.mean(report_y_t))
+    mean_control = float(np.mean(report_y_c))
+    unadjusted_absolute = mean_treatment - mean_control
+    return AdjustmentResult(
+        treatment=y_t,
+        control=y_c,
+        mean_treatment=mean_treatment,
+        mean_control=mean_control,
+        unadjusted_absolute_effect=unadjusted_absolute,
+        unadjusted_relative_effect=_safe_relative_effect(unadjusted_absolute, mean_control),
+        cuped_theta=cuped_theta,
+        winsorization_lower_fraction=lower_fraction,
+        winsorization_upper_fraction=upper_fraction,
+        winsorization_lower_value=lower_value,
+        winsorization_upper_value=upper_value,
+    )
+
+
+def _winsorize_groups(
+    y_treatment: np.ndarray,
+    y_control: np.ndarray,
+    adjustment: Winsorization,
+) -> tuple[np.ndarray, np.ndarray, float | None, float | None]:
+    pooled = np.concatenate([y_treatment, y_control])
+    lower_value = float(np.quantile(pooled, adjustment.lower)) if adjustment.lower > 0 else None
+    upper_value = float(np.quantile(pooled, 1.0 - adjustment.upper)) if adjustment.upper > 0 else None
+    lower_bound = lower_value if lower_value is not None else -np.inf
+    upper_bound = upper_value if upper_value is not None else np.inf
+    return (
+        np.clip(y_treatment, lower_bound, upper_bound),
+        np.clip(y_control, lower_bound, upper_bound),
+        lower_value,
+        upper_value,
+    )
+
+
+def _safe_relative_effect(absolute_effect: float, control_mean: float) -> float | None:
+    scale = max(1.0, abs(control_mean))
+    tolerance = 64.0 * np.finfo(float).eps * scale
+    if control_mean <= tolerance:
+        return None
+    return float(absolute_effect / control_mean)

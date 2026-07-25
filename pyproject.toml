@@ -1,0 +1,105 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kinkajou"
+version = "0.0.1"
+description = "A Python package for fast, robust, and easy-to-use analysis of experiments. It focuses on frequentist methods such as permutation tests and bootstrap inference, with support for scalable execution on large datasets."
+readme = "README.md"
+authors = [
+  {name = "Yannick Stadtfeld", email = "yannick.stadtfeld@gmail.com"}
+]
+maintainers = [
+  {name = "Yannick Stadtfeld", email = "yannick.stadtfeld@gmail.com"}
+]
+classifiers = [
+    "Typing :: Typed",
+    # TODO: Add additional classifiers as needed
+]
+license = {text = "MIT"}
+dependencies = [
+  "ibis-framework",
+  "narwhals",
+  "numpy",
+  "polars",
+  "typer",
+  "rich",
+]
+requires-python = ">= 3.12"
+
+[dependency-groups]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "typecheck" },
+]
+lint = [
+    "ruff",
+]
+test = [
+    "coverage",
+    "duckdb",
+    "ibis-framework[duckdb]",
+    "pandas",
+    "pyarrow",
+    "pytest",
+]
+typecheck = [
+    "ty",
+]
+docs = [
+    "zensical",
+    "mkdocstrings-python",
+]
+
+[project.urls]
+bugs = "https://github.com/yann1cks/kinkajou/issues"
+changelog = "https://github.com/yann1cks/kinkajou/releases"
+documentation = "https://yann1cks.github.io/kinkajou/"
+homepage = "https://github.com/yann1cks/kinkajou"
+
+[project.scripts]
+kinkajou = "kinkajou.cli:app"
+
+[tool.ty]
+# All rules are enabled as "error" by default; no need to specify unless overriding.
+# Example override: relax a rule for the entire project (uncomment if needed).
+# rules.TY015 = "warn"  # For invalid-argument-type, warn instead of error.
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # Pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+]
+
+[tool.coverage.run]
+branch = true
+parallel = true
+source = ["src/", "tests/"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 50
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "if typing.TYPE_CHECKING:",
+    "@overload",
+    "@typing.overload",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+    "raise NotImplementedError",
+    "\\.\\.\\.",
+]
+
+[tool.uv]
+package = true
+default-groups = ["dev"]
