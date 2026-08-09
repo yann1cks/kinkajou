@@ -81,6 +81,22 @@ $$
 \theta^*(\overline{X}_T-\overline{X}_C).
 $$
 
+### CUPED and regression adjustment
+
+CUPED subtracts a multiple of the realized pre-experiment imbalance, which is
+zero in expectation under random assignment. This preserves the treatment
+estimand while reducing variance.
+
+For mean outcomes, CUPED gives the same point estimate as common-slope ANCOVA
+when both use the same coefficient. The variance-optimal, within-arm version
+used here is asymptotically equivalent to fully interacted ANCOVA2. The two
+ANCOVA variants are asymptotically equivalent under equal allocation but can
+differ with unequal allocation or in finite samples.
+
+This does not apply to pooled outcome-only residualization that omits treatment;
+correct Frisch--Waugh--Lovell residualization adjusts both outcome and treatment
+assignment.
+
 The reported relative effect follows Nubank's formulation:
 
 $$
@@ -98,6 +114,9 @@ References:
 - Deng, Xu, Kohavi, and Walker (2013), [Improving the Sensitivity of Online
   Controlled Experiments by Utilizing Pre-Experiment
   Data](https://exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf).
+- Deng, Hagar, Stevens, Xifara, Yuan, and Gandhi (2023), [From Augmentation to
+  Decomposition: A New Look at CUPED in
+  2023](https://arxiv.org/abs/2312.02935).
 - Lin (2013), *Agnostic Notes on Regression Adjustments to Experimental Data:
   Reexamining Freedman's Critique*, DOI
   [10.1214/12-AOAS583](https://doi.org/10.1214/12-AOAS583).

@@ -20,7 +20,12 @@ def cuped_adjust(
 
     Estimating within-arm moments avoids the loss of precision that a naive
     pooled coefficient can cause when allocation sizes or serial covariances
-    differ between treatment and control. See Lin (2013), DOI
+    differ between treatment and control. For mean outcomes, the resulting
+    augmentation is asymptotically equivalent to fully interacted ANCOVA2;
+    it is not the pooled outcome-only residualization that omits treatment.
+    Correct Frisch--Waugh--Lovell orthogonalization instead residualizes both
+    outcome and treatment with respect to the covariate. See Deng et al.
+    (2023), https://arxiv.org/abs/2312.02935, Lin (2013), DOI
     ``10.1214/12-AOAS583``, and Nubank's implementation discussion:
     https://building.nubank.com/3-lessons-from-implementing-controlled-experiment-using-pre-experiment-data-cuped-at-nubank/
 
