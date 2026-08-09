@@ -40,14 +40,6 @@ confidence-interval tail. With `alpha=0.05`, this requires at least 40
 bootstrap resamples. Substantially more resamples are recommended for final
 analysis.
 
-## Permutation
-
-Permutation inference randomly reassigns complete unit records between the
-observed treatment and control group sizes. Pooled winsorization cutoffs remain
-fixed because relabeling units cannot change them; CUPED theta is refitted for
-every permutation. The p-value uses an unequal-variance studentized mean
-difference and the finite-sample plus-one correction.
-
 ## Winsorization
 
 `Winsorization(lower=..., upper=...)` defines fractions to cap at the lower
@@ -98,9 +90,8 @@ $$
 
 The within-arm weighted coefficient is more robust than a naive pooled
 coefficient when group sizes or pre/post covariances differ. It is estimated
-again in every bootstrap or permutation sample. Its implementation scales the
-covariate internally so changing measurement units does not change the
-adjusted result.
+again in every bootstrap sample. Its implementation scales the covariate
+internally so changing measurement units does not change the adjusted result.
 
 References:
 

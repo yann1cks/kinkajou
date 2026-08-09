@@ -1,6 +1,6 @@
 # kinkajou
 
-A Python package for bootstrap and permutation analysis of randomized
+A Python package for bootstrap analysis of randomized
 experiments, with lazy warehouse-side construction of normalized experimental
 units and local resampling inference.
 

@@ -17,4 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforce Google-style Python docstrings and format Python examples in docstrings
   with Ruff.
 
+### Removed
+
+- Remove the console entry point and its CLI-only dependencies.
+- Remove permutation inference and its public API options and result fields.
+
 [Unreleased]: https://github.com/yann1cks/kinkajou/commits/main

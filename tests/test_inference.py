@@ -1,4 +1,4 @@
-"""Tests for bootstrap, permutation, and analysis results."""
+"""Tests for bootstrap inference and analysis results."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def test_analyze_bootstrap_and_result_conversions_are_reproducible() -> None:
     exp = make_experiment()
     adjustments = [Winsorization(upper=0.01), Cuped()]
 
-    first = exp.analyze(adjustment=adjustments, inference="bootstrap", n_resamples=100, seed=10)
-    second = exp.analyze(adjustment=adjustments, inference="bootstrap", n_resamples=100, seed=10)
+    first = exp.analyze(adjustment=adjustments, n_resamples=100, seed=10)
+    second = exp.analyze(adjustment=adjustments, n_resamples=100, seed=10)
 
     assert first.as_dict() == second.as_dict()
     assert first.absolute_ci_low is not None
@@ -41,7 +41,6 @@ def test_analyze_bootstrap_and_result_conversions_are_reproducible() -> None:
     assert first.adjustments == ("winsorization", "cuped")
     assert first.winsorization_lower_fraction == 0.0
     assert first.winsorization_upper_fraction == 0.01
-    assert first.alternative == "two-sided"
     assert first.interval_method == "percentile"
     assert first.resampling_scheme == "within_arm"
     assert "unadjusted_absolute_effect" not in first.as_dict()
@@ -67,15 +66,7 @@ def test_bootstrap_refits_cuped_in_every_resample(monkeypatch: pytest.MonkeyPatc
     assert call_count == 41
 
 
-@pytest.mark.parametrize(
-    ("inference", "n_resamples"),
-    [("bootstrap", 40), ("permutation", 20)],
-)
-def test_winsorization_is_fitted_once_before_resampling(
-    monkeypatch: pytest.MonkeyPatch,
-    inference: str,
-    n_resamples: int,
-) -> None:
+def test_winsorization_is_fitted_once_before_resampling(monkeypatch: pytest.MonkeyPatch) -> None:
     import kinkajou.experiment as experiment_module
 
     original = experiment_module.fit_winsorization
@@ -93,25 +84,11 @@ def test_winsorization_is_fitted_once_before_resampling(
     monkeypatch.setattr(experiment_module, "fit_winsorization", counting_fit)
     make_experiment().analyze(
         adjustment=Winsorization(upper=0.01),
-        inference=inference,
-        n_resamples=n_resamples,
+        n_resamples=40,
         seed=8,
     )
 
     assert call_count == 1
-
-
-def test_analyze_permutation_is_reproducible_and_uses_plus_one_correction() -> None:
-    exp = make_experiment()
-
-    result = exp.analyze(adjustment=Cuped(), inference="permutation", n_resamples=20, seed=7)
-    again = exp.analyze(adjustment=Cuped(), inference="permutation", n_resamples=20, seed=7)
-
-    assert result.as_dict() == again.as_dict()
-    assert result.p_value is not None
-    assert result.p_value >= 1 / 21
-    assert result.test_statistic is not None
-    assert result.absolute_ci_low is None
 
 
 def test_compare_adjustments_returns_plain_and_cuped_analyses() -> None:
@@ -159,8 +136,6 @@ def test_relative_interval_survives_rare_zero_control_resamples() -> None:
     assert result.relative_ci_high is not None
 
 
-def test_bootstrap_rejects_one_sided_and_underresolved_requests() -> None:
-    with pytest.raises(ValueError, match="only alternative='two-sided'"):
-        make_experiment().analyze(alternative="greater", n_resamples=40)
+def test_bootstrap_rejects_underresolved_requests() -> None:
     with pytest.raises(ValueError, match="at least 40"):
         make_experiment().analyze(n_resamples=1)

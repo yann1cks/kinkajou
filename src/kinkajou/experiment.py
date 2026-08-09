@@ -27,7 +27,7 @@ from kinkajou.data import (
     VARIANT,
     ExperimentData,
 )
-from kinkajou.resampling import bootstrap_effects, permutation_p_value, relative_status
+from kinkajou.resampling import bootstrap_effects, relative_status
 from kinkajou.results import AdjustmentComparisonResult, AnalysisResult, PowerResult
 
 
@@ -182,21 +182,16 @@ class Experiment:
         self,
         *,
         adjustment: AdjustmentInput = None,
-        inference: str = "bootstrap",
         n_resamples: int = 9999,
         alpha: float = 0.05,
-        alternative: str = "two-sided",
         seed: int | None = None,
     ) -> AnalysisResult:
         """Estimate absolute and relative effects with resampling inference.
 
         Args:
             adjustment: Optional ordered winsorization and CUPED adjustments.
-            inference: Resampling engine, either `bootstrap` or `permutation`.
-            n_resamples: Number of bootstrap samples or label permutations.
-            alpha: Type-I error rate used for confidence intervals and tests.
-            alternative: Permutation-test alternative. Bootstrap inference
-                currently supports only `two-sided`.
+            n_resamples: Number of bootstrap samples.
+            alpha: Type-I error rate used for confidence intervals.
             seed: Optional random seed.
 
         Returns:
@@ -206,7 +201,7 @@ class Experiment:
             TypeError: If the adjustment specification is invalid.
             ValueError: If an analysis option or required covariate is invalid.
         """
-        _validate_analysis_args(inference, n_resamples, alpha, alternative)
+        _validate_analysis_args(n_resamples, alpha)
         adjustments = normalize_adjustments(adjustment)
         data = self._resolved_data()
         y_t, y_c, pre_t, pre_c = data.arrays()
@@ -216,10 +211,8 @@ class Experiment:
             pre_t,
             pre_c,
             adjustments=adjustments,
-            inference=inference,
             n_resamples=n_resamples,
             alpha=alpha,
-            alternative=alternative,
             seed=seed,
         )
 
@@ -227,7 +220,6 @@ class Experiment:
         self,
         *,
         adjustments: tuple[AdjustmentInput, ...] = (None, Cuped()),
-        inference: str = "bootstrap",
         n_resamples: int = 9999,
         alpha: float = 0.05,
         seed: int | None = None,
@@ -236,9 +228,8 @@ class Experiment:
 
         Args:
             adjustments: Adjustment specifications to compare.
-            inference: Resampling engine, either `bootstrap` or `permutation`.
-            n_resamples: Number of bootstrap samples or label permutations.
-            alpha: Type-I error rate used for confidence intervals and tests.
+            n_resamples: Number of bootstrap samples.
+            alpha: Type-I error rate used for confidence intervals.
             seed: Optional random seed reused for each strategy.
 
         Returns:
@@ -248,7 +239,7 @@ class Experiment:
             TypeError: If an adjustment specification is invalid.
             ValueError: If an analysis option or required covariate is invalid.
         """
-        _validate_analysis_args(inference, n_resamples, alpha, "two-sided")
+        _validate_analysis_args(n_resamples, alpha)
         data = self._resolved_data()
         y_t, y_c, pre_t, pre_c = data.arrays()
         results = []
@@ -261,10 +252,8 @@ class Experiment:
                     pre_t,
                     pre_c,
                     adjustments=normalized,
-                    inference=inference,
                     n_resamples=n_resamples,
                     alpha=alpha,
-                    alternative="two-sided",
                     seed=seed,
                 )
             )
@@ -277,7 +266,6 @@ class Experiment:
         target_effect: float,
         effect_mode: str = "relative",
         adjustment: AdjustmentInput = None,
-        inference: str = "bootstrap",
         baseline: str = "centered",
         centering: str = "multiplicative",
         n_simulations: int = 500,
@@ -293,7 +281,6 @@ class Experiment:
             effect_mode: Interpretation of `target_effect`, either `absolute`
                 or `relative`.
             adjustment: Optional ordered winsorization and CUPED adjustments.
-            inference: Resampling engine used in each simulated experiment.
             baseline: Whether to remove the observed arm difference with
                 `centered` or retain it with `observed`.
             centering: Additive or multiplicative method used for a centered
@@ -329,7 +316,7 @@ class Experiment:
             not isinstance(value, (int, np.integer)) or isinstance(value, bool) or value <= 0 for value in sample_sizes
         ):
             raise ValueError("sample_sizes must contain positive integers.")
-        _validate_analysis_args(inference, n_resamples, alpha, "two-sided")
+        _validate_analysis_args(n_resamples, alpha)
         normalized_adjustments = normalize_adjustments(adjustment)
         rng = np.random.default_rng(seed)
         y_t, y_c, pre_t, pre_c = self._resolved_data().arrays()
@@ -376,10 +363,8 @@ class Experiment:
                     base_pre_t[t_idx],
                     base_pre_c[c_idx],
                     adjustments=normalized_adjustments,
-                    inference=inference,
                     n_resamples=n_resamples,
                     alpha=alpha,
-                    alternative="two-sided",
                     seed=sim_seed,
                 )
                 if _detected(result, effect_mode):
@@ -402,10 +387,8 @@ class Experiment:
                     "baseline": baseline,
                     "centering": resolved_centering,
                     "adjustments": list(adjustment_names(normalized_adjustments)),
-                    "inference": inference,
-                    "alternative": "two-sided",
-                    "interval_method": "percentile" if inference == "bootstrap" else None,
-                    "resampling_scheme": "within_arm" if inference == "bootstrap" else "label_permutation",
+                    "interval_method": "percentile",
+                    "resampling_scheme": "within_arm",
                     "alpha": alpha,
                     "seed": seed,
                 }
@@ -427,10 +410,8 @@ def _analyze_arrays(
     pre_c: np.ndarray,
     *,
     adjustments: tuple[Adjustment, ...],
-    inference: str,
     n_resamples: int,
     alpha: float,
-    alternative: str,
     seed: int | None,
 ) -> AnalysisResult:
     """Analyze already-normalized arrays without reconstructing an Experiment."""
@@ -443,70 +424,36 @@ def _analyze_arrays(
         adjustments,
         fitted_winsorization=fitted_winsorization,
     )
-    absolute_ci_low: float | None = None
-    absolute_ci_high: float | None = None
-    relative_ci_low: float | None = None
-    relative_ci_high: float | None = None
     effect_status = relative_status(estimate)
-    invalid_relative_resamples = 0
-    invalid_relative_resample_fraction = 0.0
-    test_statistic: float | None = None
-    p_value: float | None = None
-    interval_method: str | None = None
-    if inference == "bootstrap":
-        bootstrap = bootstrap_effects(
-            y_t,
-            y_c,
-            pre_t,
-            pre_c,
-            adjustments=adjustments,
-            n_resamples=n_resamples,
-            alpha=alpha,
-            seed=seed,
-            fitted_winsorization=fitted_winsorization,
-        )
-        absolute_ci_low = bootstrap.absolute_ci_low
-        absolute_ci_high = bootstrap.absolute_ci_high
-        relative_ci_low = bootstrap.relative_ci_low
-        relative_ci_high = bootstrap.relative_ci_high
-        invalid_relative_resamples = bootstrap.invalid_relative_resamples
-        invalid_relative_resample_fraction = bootstrap.invalid_relative_resample_fraction
-        interval_method = "percentile"
-        if effect_status == "ok":
-            effect_status = bootstrap.relative_effect_status
-        resampling_scheme = "within_arm"
-    else:
-        permutation = permutation_p_value(
-            y_t,
-            y_c,
-            pre_t,
-            pre_c,
-            adjustments=adjustments,
-            alternative=alternative,
-            n_resamples=n_resamples,
-            seed=seed,
-            fitted_winsorization=fitted_winsorization,
-        )
-        p_value = permutation.p_value
-        test_statistic = permutation.observed_statistic
-        resampling_scheme = "label_permutation"
+    bootstrap = bootstrap_effects(
+        y_t,
+        y_c,
+        pre_t,
+        pre_c,
+        adjustments=adjustments,
+        n_resamples=n_resamples,
+        alpha=alpha,
+        seed=seed,
+        fitted_winsorization=fitted_winsorization,
+    )
+    invalid_relative_resamples = bootstrap.invalid_relative_resamples
+    invalid_relative_resample_fraction = bootstrap.invalid_relative_resample_fraction
+    if effect_status == "ok":
+        effect_status = bootstrap.relative_effect_status
 
     return AnalysisResult(
         adjustments=adjustment_names(adjustments),
-        inference=inference,
         mean_control=estimate.mean_control,
         mean_treatment=estimate.mean_treatment,
         absolute_effect=estimate.absolute_effect,
         relative_effect=estimate.relative_effect,
-        absolute_ci_low=absolute_ci_low,
-        absolute_ci_high=absolute_ci_high,
-        relative_ci_low=relative_ci_low,
-        relative_ci_high=relative_ci_high,
+        absolute_ci_low=bootstrap.absolute_ci_low,
+        absolute_ci_high=bootstrap.absolute_ci_high,
+        relative_ci_low=bootstrap.relative_ci_low,
+        relative_ci_high=bootstrap.relative_ci_high,
         relative_effect_status=effect_status,
         invalid_relative_resamples=invalid_relative_resamples,
         invalid_relative_resample_fraction=invalid_relative_resample_fraction,
-        test_statistic=test_statistic,
-        p_value=p_value,
         cuped_theta=estimate.cuped_theta,
         winsorization_lower_fraction=estimate.winsorization_lower_fraction,
         winsorization_upper_fraction=estimate.winsorization_upper_fraction,
@@ -517,15 +464,12 @@ def _analyze_arrays(
         n_treatment=int(y_t.size),
         n_control=int(y_c.size),
         seed=seed,
-        alternative=alternative,
-        interval_method=interval_method,
-        resampling_scheme=resampling_scheme,
+        interval_method="percentile",
+        resampling_scheme="within_arm",
     )
 
 
 def _detected(result: AnalysisResult, effect_mode: str) -> bool:
-    if result.inference == "permutation":
-        return result.p_value is not None and result.p_value <= result.alpha
     if effect_mode == "relative":
         ci_low = result.relative_ci_low
         ci_high = result.relative_ci_high
@@ -652,26 +596,16 @@ def _inject_effect(outcomes: np.ndarray, effect: float, effect_mode: str) -> np.
 
 
 def _validate_analysis_args(
-    inference: str,
     n_resamples: int,
     alpha: float,
-    alternative: str,
 ) -> None:
-    if inference not in {"bootstrap", "permutation"}:
-        raise ValueError("Invalid inference. Expected 'bootstrap' or 'permutation'.")
     if not isinstance(n_resamples, (int, np.integer)) or isinstance(n_resamples, bool) or n_resamples <= 0:
         raise ValueError("n_resamples must be positive.")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be between 0 and 1.")
-    if alternative not in {"two-sided", "greater", "less"}:
-        raise ValueError("Invalid alternative. Expected 'two-sided', 'greater', or 'less'.")
-    if inference == "bootstrap" and alternative != "two-sided":
-        raise ValueError("Bootstrap inference currently supports only alternative='two-sided'.")
-    minimum_resamples = math.ceil((2.0 if inference == "bootstrap" else 1.0) / alpha)
+    minimum_resamples = math.ceil(2.0 / alpha)
     if n_resamples < minimum_resamples:
-        raise ValueError(
-            f"{inference.capitalize()} inference with alpha={alpha} requires at least {minimum_resamples} resamples."
-        )
+        raise ValueError(f"Bootstrap inference with alpha={alpha} requires at least {minimum_resamples} resamples.")
 
 
 def _center_power_baseline(

@@ -31,7 +31,6 @@ experiment = Experiment.from_units(
 
 result = experiment.analyze(
     adjustment=[Winsorization(lower=0.0, upper=0.01), Cuped()],
-    inference="bootstrap",
     n_resamples=9_999,
     seed=42,
 )

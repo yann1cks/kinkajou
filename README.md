@@ -27,7 +27,6 @@ exp = Experiment.from_units(
 
 result = exp.analyze(
     adjustment=[Winsorization(lower=0.0, upper=0.01), Cuped()],
-    inference="bootstrap",
     n_resamples=999,
     seed=42,
 )
@@ -41,7 +40,6 @@ print(result.summary())
 * Narwhals-compatible local input normalized to Polars and lazy custom Ibis unit relations
 * Composable winsorization and weighted CUPED adjustments
 * Local bootstrap confidence intervals for absolute and relative effects
-* Studentized permutation p-values
 * Simulation-based power planning that reuses the final-analysis machinery
 * Tidy result objects with Polars and pandas output helpers
 

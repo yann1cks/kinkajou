@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "kinkajou"
 version = "0.0.1"
-description = "Bootstrap and permutation analysis for randomized experiments with lazy warehouse-side unit construction."
+description = "Bootstrap analysis for randomized experiments with lazy warehouse-side unit construction."
 readme = "README.md"
 authors = [
   {name = "Yannick Stadtfeld", email = "yannick.stadtfeld@gmail.com"}
@@ -23,8 +23,6 @@ dependencies = [
   "narwhals",
   "numpy",
   "polars",
-  "typer",
-  "rich",
 ]
 requires-python = ">= 3.12"
 
@@ -58,9 +56,6 @@ bugs = "https://github.com/yann1cks/kinkajou/issues"
 changelog = "https://github.com/yann1cks/kinkajou/blob/main/CHANGELOG.md"
 documentation = "https://yann1cks.github.io/kinkajou/"
 homepage = "https://github.com/yann1cks/kinkajou"
-
-[project.scripts]
-kinkajou = "kinkajou.cli:app"
 
 [tool.ty]
 # All rules are enabled as "error" by default; no need to specify unless overriding.

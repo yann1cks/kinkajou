@@ -10,10 +10,9 @@ import polars as pl
 
 @dataclass(frozen=True)
 class AnalysisResult:
-    """Statistical estimates and inference metadata for one analysis."""
+    """Bootstrap estimates and metadata for one analysis."""
 
     adjustments: tuple[str, ...]
-    inference: str
     mean_control: float
     mean_treatment: float
     absolute_effect: float
@@ -25,8 +24,6 @@ class AnalysisResult:
     relative_effect_status: str
     invalid_relative_resamples: int
     invalid_relative_resample_fraction: float
-    test_statistic: float | None
-    p_value: float | None
     cuped_theta: float | None
     winsorization_lower_fraction: float | None
     winsorization_upper_fraction: float | None
@@ -37,15 +34,13 @@ class AnalysisResult:
     n_treatment: int
     n_control: int
     seed: int | None
-    alternative: str
-    interval_method: str | None
+    interval_method: str
     resampling_scheme: str
 
     def as_dict(self) -> dict[str, Any]:
         """Return all result fields as a plain dictionary."""
         return {
             "adjustments": list(self.adjustments),
-            "inference": self.inference,
             "mean_control": self.mean_control,
             "mean_treatment": self.mean_treatment,
             "absolute_effect": self.absolute_effect,
@@ -57,8 +52,6 @@ class AnalysisResult:
             "relative_effect_status": self.relative_effect_status,
             "invalid_relative_resamples": self.invalid_relative_resamples,
             "invalid_relative_resample_fraction": self.invalid_relative_resample_fraction,
-            "test_statistic": self.test_statistic,
-            "p_value": self.p_value,
             "cuped_theta": self.cuped_theta,
             "winsorization_lower_fraction": self.winsorization_lower_fraction,
             "winsorization_upper_fraction": self.winsorization_upper_fraction,
@@ -69,7 +62,6 @@ class AnalysisResult:
             "n_treatment": self.n_treatment,
             "n_control": self.n_control,
             "seed": self.seed,
-            "alternative": self.alternative,
             "interval_method": self.interval_method,
             "resampling_scheme": self.resampling_scheme,
         }

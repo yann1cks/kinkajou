@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 import pytest
 
 from kinkajou.adjustments import apply_adjustments
 from kinkajou.cuped import cuped_adjust
-from kinkajou.stats import mean_diff, relative_lift, studentized_mean_difference
+from kinkajou.stats import mean_diff, relative_lift
 
 
 def test_statistics_match_hand_calculations() -> None:
@@ -18,9 +16,6 @@ def test_statistics_match_hand_calculations() -> None:
 
     assert mean_diff(treatment, control) == 4.0
     assert relative_lift(treatment, control) == 2.0
-    expected_studentized = 4.0 / math.sqrt(np.var(treatment, ddof=1) / 3 + np.var(control, ddof=1) / 3)
-    assert studentized_mean_difference(treatment, control) == pytest.approx(expected_studentized)
-    assert math.isinf(studentized_mean_difference(np.array([2.0, 2.0]), np.array([1.0, 1.0])))
 
 
 def test_relative_lift_rejects_zero_control_mean() -> None:
@@ -64,9 +59,6 @@ def test_statistics_are_invariant_to_measurement_scale() -> None:
         assert scaled_c == pytest.approx(adjusted_c)
         assert scaled_theta * covariate_scale == pytest.approx(theta)
     for outcome_scale in (1e-200, 1e-14, 1e200):
-        assert studentized_mean_difference(post_t * outcome_scale, post_c * outcome_scale) == pytest.approx(
-            studentized_mean_difference(post_t, post_c)
-        )
         assert relative_lift(post_t * outcome_scale, post_c * outcome_scale) == pytest.approx(
             relative_lift(post_t, post_c)
         )

@@ -1,4 +1,4 @@
-"""Bootstrap and permutation inference engines."""
+"""Bootstrap inference engine."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from kinkajou.adjustments import (
     fit_winsorization,
     resampled_adjustments,
 )
-from kinkajou.stats import studentized_mean_difference, validate_groups
+from kinkajou.stats import validate_groups
 
 
 @dataclass(frozen=True)
@@ -29,14 +29,6 @@ class BootstrapResult:
     relative_effect_status: str
     invalid_relative_resamples: int
     invalid_relative_resample_fraction: float
-
-
-@dataclass(frozen=True)
-class PermutationResult:
-    """P-value and observed statistic from a permutation test."""
-
-    p_value: float
-    observed_statistic: float
 
 
 def bootstrap_effects(
@@ -109,61 +101,6 @@ def bootstrap_effects(
         relative_effect_status=relative_status,
         invalid_relative_resamples=invalid_relative,
         invalid_relative_resample_fraction=invalid_relative_fraction,
-    )
-
-
-def permutation_p_value(
-    y_treatment: np.ndarray,
-    y_control: np.ndarray,
-    pre_treatment: np.ndarray,
-    pre_control: np.ndarray,
-    *,
-    adjustments: tuple[Adjustment, ...],
-    alternative: str,
-    n_resamples: int,
-    seed: int | None,
-    fitted_winsorization: FittedWinsorization | None = None,
-) -> PermutationResult:
-    """Permute unit records while keeping pooled outcome transformations fixed."""
-    if alternative not in {"two-sided", "greater", "less"}:
-        raise ValueError("Invalid alternative. Expected 'two-sided', 'greater', or 'less'.")
-    rng = np.random.default_rng(seed)
-    y_t, y_c = validate_groups(y_treatment, y_control)
-    pre_t = np.asarray(pre_treatment, dtype=float)
-    pre_c = np.asarray(pre_control, dtype=float)
-    fitted = fitted_winsorization or fit_winsorization(y_t, y_c, adjustments)
-    if fitted is not None:
-        y_t, y_c = apply_fitted_winsorization(y_t, y_c, fitted)
-    sample_adjustments = resampled_adjustments(adjustments)
-    observed_estimate = apply_adjustments(y_t, y_c, pre_t, pre_c, sample_adjustments)
-    observed = studentized_mean_difference(observed_estimate.treatment, observed_estimate.control)
-    pooled_y = np.concatenate([y_t, y_c])
-    pooled_pre = np.concatenate([pre_t, pre_c])
-    n_treatment = y_t.size
-    extreme_count = 0
-
-    for _ in range(n_resamples):
-        indices = rng.permutation(pooled_y.size)
-        treatment_indices = indices[:n_treatment]
-        control_indices = indices[n_treatment:]
-        estimate = apply_adjustments(
-            pooled_y[treatment_indices],
-            pooled_y[control_indices],
-            pooled_pre[treatment_indices],
-            pooled_pre[control_indices],
-            sample_adjustments,
-        )
-        permuted = studentized_mean_difference(estimate.treatment, estimate.control)
-        if alternative == "two-sided" and abs(permuted) >= abs(observed):
-            extreme_count += 1
-        elif alternative == "greater" and permuted >= observed:
-            extreme_count += 1
-        elif alternative == "less" and permuted <= observed:
-            extreme_count += 1
-
-    return PermutationResult(
-        p_value=float((extreme_count + 1) / (n_resamples + 1)),
-        observed_statistic=observed,
     )
 
 
