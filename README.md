@@ -20,7 +20,7 @@ exp = Experiment.from_units(
     unit_col="customer_id",
     treatment_col="variant",
     outcome_col="post_value",
-    covariate_col="pre_value",
+    covariates=["pre_value"],
     control_value="control",
     treatment_value="treatment",
 )
@@ -38,7 +38,7 @@ print(result.summary())
 * Object-based API centered on `Experiment`
 * A clear one-row-per-unit input contract
 * Narwhals-compatible local input normalized to Polars and lazy custom Ibis unit relations
-* Composable winsorization and weighted CUPED adjustments
+* Composable winsorization and multivariate weighted CUPED adjustments
 * Local bootstrap confidence intervals for absolute and relative effects
 * Simulation-based power planning that reuses the final-analysis machinery
 * Tidy result objects with Polars and pandas output helpers

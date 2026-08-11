@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,9 +13,9 @@ import polars as pl
 UNIT_ID = "unit_id"
 VARIANT = "variant"
 IS_TREATMENT = "is_treatment"
-PRE_VALUE = "pre_value"
 POST_VALUE = "post_value"
-REQUIRED_COLUMNS = (UNIT_ID, VARIANT, IS_TREATMENT, PRE_VALUE, POST_VALUE)
+REQUIRED_COLUMNS = (UNIT_ID, VARIANT, IS_TREATMENT, POST_VALUE)
+RESERVED_COLUMNS = frozenset(REQUIRED_COLUMNS)
 
 
 @dataclass(frozen=True)
@@ -22,11 +23,13 @@ class ExperimentData:
     """A validated experimental-unit table."""
 
     frame: pl.DataFrame
+    covariates: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Normalize and validate the unit-level frame."""
         frame = _to_polars(self.frame)
-        missing = [column for column in REQUIRED_COLUMNS if column not in frame.columns]
+        covariates = normalize_covariates(self.covariates)
+        missing = [column for column in (*REQUIRED_COLUMNS, *covariates) if column not in frame.columns]
         if missing:
             message = f"Unit-level data is missing required columns: {', '.join(missing)}."
             raise ValueError(message)
@@ -41,13 +44,18 @@ class ExperimentData:
             pl.col(UNIT_ID),
             pl.col(VARIANT),
             pl.col(IS_TREATMENT).cast(pl.Boolean),
-            pl.col(PRE_VALUE).cast(pl.Float64),
             pl.col(POST_VALUE).cast(pl.Float64),
+            *(pl.col(column).cast(pl.Float64) for column in covariates),
         )
         if normalized.select(pl.col(POST_VALUE).is_null().any()).item():
             raise ValueError("Post-period outcomes must not contain missing values.")
         if normalized.select(~pl.col(POST_VALUE).is_finite().all()).item():
             raise ValueError("Post-period outcomes must contain only finite values.")
+        for column in covariates:
+            if normalized.select(pl.col(column).is_null().any()).item():
+                raise ValueError(f"Covariate '{column}' must not contain missing values.")
+            if normalized.select(~pl.col(column).is_finite().all()).item():
+                raise ValueError(f"Covariate '{column}' must contain only finite values.")
         treatment_count = normalized.filter(pl.col(IS_TREATMENT)).height
         control_count = normalized.filter(~pl.col(IS_TREATMENT)).height
         if treatment_count == 0:
@@ -56,6 +64,7 @@ class ExperimentData:
             raise ValueError("Experiment data has no control units.")
 
         object.__setattr__(self, "frame", normalized)
+        object.__setattr__(self, "covariates", covariates)
 
     @classmethod
     def from_units(
@@ -67,7 +76,7 @@ class ExperimentData:
         outcome_col: str,
         control_value: Any,
         treatment_value: Any,
-        covariate_col: str | None = None,
+        covariates: Sequence[str] | None = None,
     ) -> ExperimentData:
         """Create normalized data from one row per experimental unit.
 
@@ -79,7 +88,7 @@ class ExperimentData:
             outcome_col: Column containing post-period outcomes.
             control_value: Value identifying control units.
             treatment_value: Value identifying treatment units.
-            covariate_col: Optional column containing pre-period outcomes.
+            covariates: Optional columns containing pre-period covariates.
 
         Returns:
             Validated data with the package's normalized column names.
@@ -90,27 +99,25 @@ class ExperimentData:
                 missing, or if the unit-level contract is violated.
         """
         frame = _to_polars(data)
-        required = [unit_col, treatment_col, outcome_col]
-        if covariate_col is not None:
-            required.append(covariate_col)
+        covariate_names = normalize_covariates(covariates)
+        role_overlap = [name for name in covariate_names if name in {unit_col, treatment_col, outcome_col}]
+        if role_overlap:
+            columns = ", ".join(role_overlap)
+            raise ValueError(f"Covariates must not duplicate unit, treatment, or outcome columns: {columns}.")
+        required = [unit_col, treatment_col, outcome_col, *covariate_names]
         _require_columns(frame, required)
 
         frame = frame.filter(pl.col(treatment_col).is_in([control_value, treatment_value]))
         if frame.height == 0:
             raise ValueError("No rows matched the requested control or treatment values.")
-        pre_value = (
-            pl.col(covariate_col).alias(PRE_VALUE)
-            if covariate_col is not None
-            else pl.lit(None, dtype=pl.Float64).alias(PRE_VALUE)
-        )
         normalized = frame.select(
             pl.col(unit_col).alias(UNIT_ID),
             pl.col(treatment_col).alias(VARIANT),
             (pl.col(treatment_col) == treatment_value).alias(IS_TREATMENT),
-            pre_value,
             pl.col(outcome_col).alias(POST_VALUE),
+            *(pl.col(column) for column in covariate_names),
         )
-        return cls(normalized)
+        return cls(normalized, covariates=covariate_names)
 
     @property
     def n_treatment(self) -> int:
@@ -126,16 +133,37 @@ class ExperimentData:
         """Return outcome and covariate arrays split by experiment arm.
 
         Returns:
-            Treatment outcomes, control outcomes, treatment covariates, and
-            control covariates, in that order.
+            Treatment outcomes, control outcomes, treatment covariate matrix,
+            and control covariate matrix, in that order.
         """
         treatment = self.frame.filter(pl.col(IS_TREATMENT))
         control = self.frame.filter(~pl.col(IS_TREATMENT))
         y_t = treatment[POST_VALUE].to_numpy().astype(float)
         y_c = control[POST_VALUE].to_numpy().astype(float)
-        pre_t = treatment[PRE_VALUE].to_numpy().astype(float)
-        pre_c = control[PRE_VALUE].to_numpy().astype(float)
-        return y_t, y_c, pre_t, pre_c
+        if self.covariates:
+            x_t = treatment.select(self.covariates).to_numpy().astype(float)
+            x_c = control.select(self.covariates).to_numpy().astype(float)
+        else:
+            x_t = np.empty((treatment.height, 0), dtype=float)
+            x_c = np.empty((control.height, 0), dtype=float)
+        return y_t, y_c, x_t, x_c
+
+
+def normalize_covariates(covariates: Sequence[str] | None) -> tuple[str, ...]:
+    """Return validated covariate names as an immutable tuple."""
+    if covariates is None:
+        return ()
+    if isinstance(covariates, str):
+        raise TypeError("covariates must be a sequence of column names, not a string.")
+    names = tuple(covariates)
+    if any(not isinstance(name, str) or not name for name in names):
+        raise TypeError("covariates must contain non-empty strings.")
+    if len(set(names)) != len(names):
+        raise ValueError("covariates must not contain duplicate column names.")
+    reserved = [name for name in names if name in RESERVED_COLUMNS]
+    if reserved:
+        raise ValueError(f"Covariate names conflict with reserved columns: {', '.join(reserved)}.")
+    return names
 
 
 def _to_polars(df: Any) -> pl.DataFrame:

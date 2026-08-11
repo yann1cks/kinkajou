@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from kinkajou.cuped import cuped_adjust
+from kinkajou.regression import regression_adjust
+from kinkajou.results import AdjustmentCoefficient
 
 
 @dataclass(frozen=True, init=False)
@@ -63,12 +65,33 @@ class Winsorization:
             raise ValueError("Winsorization lower and upper fractions must sum to less than 1.")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Cuped:
     """Apply CUPED with the variance-optimal weighted within-arm coefficient."""
 
+    covariates: tuple[str, ...] | None
 
-type Adjustment = Winsorization | Cuped
+    def __init__(self, covariates: Sequence[str] | None = None) -> None:
+        """Initialize CUPED with an optional explicit covariate subset."""
+        object.__setattr__(self, "covariates", _normalize_selected_covariates(covariates, allow_none=True))
+
+
+@dataclass(frozen=True, init=False)
+class _RegressionAdjustment:
+    """Apply private fully interacted ANCOVA2 covariate adjustment."""
+
+    covariates: tuple[str, ...]
+
+    def __init__(self, covariates: Sequence[str]) -> None:
+        """Initialize regression adjustment with explicit covariates."""
+        normalized = _normalize_selected_covariates(covariates, allow_none=False)
+        if normalized is None:  # pragma: no cover - narrowed by allow_none
+            raise TypeError("Regression adjustment requires explicit covariates.")
+        object.__setattr__(self, "covariates", normalized)
+
+
+type CovariateAdjustment = Cuped | _RegressionAdjustment
+type Adjustment = Winsorization | CovariateAdjustment
 type AdjustmentInput = Adjustment | str | Sequence[Adjustment | str] | None
 
 
@@ -89,7 +112,7 @@ class AdjustmentResult:
     control: np.ndarray
     mean_treatment: float
     mean_control: float
-    cuped_theta: float | None
+    adjustment_coefficients: tuple[AdjustmentCoefficient, ...]
     winsorization_lower_fraction: float | None
     winsorization_upper_fraction: float | None
     winsorization_lower_value: float | None
@@ -110,7 +133,7 @@ def normalize_adjustments(adjustment: AdjustmentInput) -> tuple[Adjustment, ...]
     """Normalize convenience forms into a validated ordered adjustment tuple."""
     if adjustment is None:
         values: list[Adjustment | str] = []
-    elif isinstance(adjustment, (str, Winsorization, Cuped)):
+    elif isinstance(adjustment, (str, Winsorization, Cuped, _RegressionAdjustment)):
         values = [adjustment]
     elif isinstance(adjustment, Sequence):
         values = list(adjustment)
@@ -124,30 +147,40 @@ def normalize_adjustments(adjustment: AdjustmentInput) -> tuple[Adjustment, ...]
                 normalized.append(Cuped())
             else:
                 raise ValueError("Unknown adjustment. Expected 'cuped' or an adjustment object.")
-        elif isinstance(value, (Winsorization, Cuped)):
+        elif isinstance(value, (Winsorization, Cuped, _RegressionAdjustment)):
             normalized.append(value)
         else:
             raise TypeError("Adjustment lists may only contain adjustment objects or 'cuped'.")
 
     if sum(isinstance(value, Winsorization) for value in normalized) > 1:
         raise ValueError("At most one Winsorization adjustment may be applied.")
-    if sum(isinstance(value, Cuped) for value in normalized) > 1:
-        raise ValueError("At most one Cuped adjustment may be applied.")
-    if any(isinstance(value, Cuped) for value in normalized[:-1]):
-        raise ValueError("Cuped must be the final adjustment in the adjustment list.")
+    covariate_adjustments = [value for value in normalized if isinstance(value, (Cuped, _RegressionAdjustment))]
+    if len(covariate_adjustments) > 1:
+        raise ValueError("At most one CUPED or regression covariate adjustment may be applied.")
+    if any(isinstance(value, (Cuped, _RegressionAdjustment)) for value in normalized[:-1]):
+        raise ValueError("Covariate adjustment must be the final adjustment in the adjustment list.")
     return tuple(normalized)
 
 
 def adjustment_names(adjustments: tuple[Adjustment, ...]) -> tuple[str, ...]:
     """Return stable public names for an adjustment pipeline."""
-    return tuple("winsorization" if isinstance(value, Winsorization) else "cuped" for value in adjustments)
+    names = []
+    for value in adjustments:
+        if isinstance(value, Winsorization):
+            names.append("winsorization")
+        elif isinstance(value, Cuped):
+            names.append("cuped")
+        else:
+            names.append("regression_adjustment")
+    return tuple(names)
 
 
 def apply_adjustments(
     y_treatment: np.ndarray,
     y_control: np.ndarray,
-    pre_treatment: np.ndarray,
-    pre_control: np.ndarray,
+    covariates_treatment: np.ndarray,
+    covariates_control: np.ndarray,
+    covariate_names: tuple[str, ...],
     adjustments: tuple[Adjustment, ...],
     *,
     fitted_winsorization: FittedWinsorization | None = None,
@@ -155,14 +188,14 @@ def apply_adjustments(
     """Fit and apply an ordered adjustment pipeline to one sample."""
     y_t = np.asarray(y_treatment, dtype=float).copy()
     y_c = np.asarray(y_control, dtype=float).copy()
-    pre_t = np.asarray(pre_treatment, dtype=float)
-    pre_c = np.asarray(pre_control, dtype=float)
+    x_t = np.asarray(covariates_treatment, dtype=float)
+    x_c = np.asarray(covariates_control, dtype=float)
 
     lower_value: float | None = None
     upper_value: float | None = None
     lower_fraction: float | None = None
     upper_fraction: float | None = None
-    cuped_theta: float | None = None
+    coefficients: list[AdjustmentCoefficient] = []
     report_y_t = y_t
     report_y_c = y_c
 
@@ -179,7 +212,35 @@ def apply_adjustments(
             report_y_t = y_t
             report_y_c = y_c
         elif isinstance(adjustment, Cuped):
-            y_t, y_c, cuped_theta = cuped_adjust(y_t, y_c, pre_t, pre_c)
+            selected_names, selected_t, selected_c = _select_covariates(
+                adjustment.covariates,
+                covariate_names,
+                x_t,
+                x_c,
+                adjustment_name="CUPED",
+            )
+            y_t, y_c, fitted_coefficients = cuped_adjust(y_t, y_c, selected_t, selected_c)
+            coefficients.extend(
+                AdjustmentCoefficient("cuped", name, "common", float(value))
+                for name, value in zip(selected_names, fitted_coefficients, strict=True)
+            )
+        elif isinstance(adjustment, _RegressionAdjustment):
+            selected_names, selected_t, selected_c = _select_covariates(
+                adjustment.covariates,
+                covariate_names,
+                x_t,
+                x_c,
+                adjustment_name="Regression adjustment",
+            )
+            y_t, y_c, slopes_t, slopes_c = regression_adjust(y_t, y_c, selected_t, selected_c)
+            coefficients.extend(
+                AdjustmentCoefficient("regression_adjustment", name, "control", float(value))
+                for name, value in zip(selected_names, slopes_c, strict=True)
+            )
+            coefficients.extend(
+                AdjustmentCoefficient("regression_adjustment", name, "treatment", float(value))
+                for name, value in zip(selected_names, slopes_t, strict=True)
+            )
 
     mean_treatment = float(np.mean(report_y_t))
     mean_control = float(np.mean(report_y_c))
@@ -188,7 +249,7 @@ def apply_adjustments(
         control=y_c,
         mean_treatment=mean_treatment,
         mean_control=mean_control,
-        cuped_theta=cuped_theta,
+        adjustment_coefficients=tuple(coefficients),
         winsorization_lower_fraction=lower_fraction,
         winsorization_upper_fraction=upper_fraction,
         winsorization_lower_value=lower_value,
@@ -236,6 +297,55 @@ def apply_fitted_winsorization(
 def resampled_adjustments(adjustments: tuple[Adjustment, ...]) -> tuple[Adjustment, ...]:
     """Return adjustments whose parameters must be refitted in each resample."""
     return tuple(value for value in adjustments if not isinstance(value, Winsorization))
+
+
+def uses_covariate_adjustment(adjustments: tuple[Adjustment, ...]) -> bool:
+    """Return whether a pipeline contains CUPED or regression adjustment."""
+    return any(isinstance(value, (Cuped, _RegressionAdjustment)) for value in adjustments)
+
+
+def _normalize_selected_covariates(
+    covariates: Sequence[str] | None,
+    *,
+    allow_none: bool,
+) -> tuple[str, ...] | None:
+    if covariates is None:
+        if allow_none:
+            return None
+        raise TypeError("Regression adjustment requires explicit covariates.")
+    if isinstance(covariates, str):
+        raise TypeError("Adjustment covariates must be a sequence of names, not a string.")
+    names = tuple(covariates)
+    if not names:
+        raise ValueError("Adjustment covariates must contain at least one name.")
+    if any(not isinstance(name, str) or not name for name in names):
+        raise TypeError("Adjustment covariates must contain non-empty strings.")
+    if len(set(names)) != len(names):
+        raise ValueError("Adjustment covariates must not contain duplicate names.")
+    return names
+
+
+def _select_covariates(
+    requested: tuple[str, ...] | None,
+    available: tuple[str, ...],
+    treatment: np.ndarray,
+    control: np.ndarray,
+    *,
+    adjustment_name: str,
+) -> tuple[tuple[str, ...], np.ndarray, np.ndarray]:
+    if requested is None:
+        if len(available) == 0:
+            raise ValueError(f"{adjustment_name} requires at least one configured covariate.")
+        if len(available) > 1:
+            raise ValueError(
+                f"{adjustment_name} has multiple available covariates; select them explicitly with covariates=[...]."
+            )
+        requested = available
+    unknown = [name for name in requested if name not in available]
+    if unknown:
+        raise ValueError(f"Unknown {adjustment_name.lower()} covariates: {', '.join(unknown)}.")
+    indices = [available.index(name) for name in requested]
+    return requested, treatment[:, indices], control[:, indices]
 
 
 def _safe_relative_effect(absolute_effect: float, control_mean: float) -> float | None:

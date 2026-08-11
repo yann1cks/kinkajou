@@ -79,3 +79,21 @@ def test_power_detection_uses_both_sides_of_a_two_sided_interval() -> None:
     negative_rejection = replace(result, absolute_ci_low=-2.0, absolute_ci_high=-1.0)
 
     assert _detected(negative_rejection, "absolute")
+
+
+def test_private_regression_adjustment_reuses_power_pipeline() -> None:
+    from kinkajou.adjustments import _RegressionAdjustment
+
+    experiment = make_experiment(synthetic_power_frame())
+    result = experiment.plan_power(
+        sample_sizes=[8],
+        target_effect=1.0,
+        effect_mode="absolute",
+        adjustment=_RegressionAdjustment(["pre_value"]),
+        n_simulations=2,
+        n_resamples=40,
+        seed=3,
+    ).to_polars()
+
+    assert result["adjustments"].to_list() == [["regression_adjustment"]]
+    assert result["simulated_total_effect"].item() == pytest.approx(1.0)

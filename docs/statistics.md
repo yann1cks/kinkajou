@@ -14,9 +14,10 @@ $$
 L = \frac{\Delta}{\overline{Y}_C}.
 $$
 
-For CUPED, the numerator is the CUPED-adjusted average treatment effect and
-the denominator is the control mean before CUPED adjustment. If winsorization
-precedes CUPED, both quantities use the winsorized outcome definition.
+For covariate adjustment, the numerator is the adjusted average treatment
+effect and the denominator is the control mean before covariate adjustment.
+If winsorization precedes it, both quantities use the winsorized outcome
+definition.
 
 Relative inference is reported as unavailable when the control mean is not
 positive or the lower confidence bound for the bootstrapped control mean
@@ -31,9 +32,10 @@ their observed group sizes remain fixed. Pre- and post-experiment values for a
 unit are always sampled together.
 
 Pooled winsorization cutoffs are fitted once from the observed experiment and
-kept fixed. CUPED theta is estimated again in every bootstrap sample. The
-current intervals are two-sided percentile bootstrap intervals and are
-conditional on fitted winsorization cutoffs.
+kept fixed. All CUPED or regression-adjustment coefficients are estimated
+again in every bootstrap sample. The current intervals are two-sided
+percentile bootstrap intervals and are conditional on fitted winsorization
+cutoffs.
 
 The number of resamples must place at least one expected draw in each
 confidence-interval tail. With `alpha=0.05`, this requires at least 40
@@ -57,9 +59,24 @@ including uncertainty from estimating the cutoff quantiles.
 
 ## CUPED
 
-Let $X$ be the pre-experiment covariate and $Y$ the post-experiment outcome.
-Kinkajou uses the common coefficient that minimizes the variance of the
-adjusted difference in means:
+Let $X$ be the vector of pre-experiment covariates and $Y$ the post-experiment
+outcome. Kinkajou uses the common coefficient vector that minimizes the
+variance of the adjusted difference in means:
+
+$$
+\left(
+  S_{X,T}/n_T + S_{X,C}/n_C
+\right)\theta^*
+=
+\left(
+  c_{XY,T}/n_T + c_{XY,C}/n_C
+\right),
+$$
+
+where $S_X$ is the sample covariance matrix, $c_{XY}$ is the vector
+of sample covariances with the outcome. Kinkajou solves this system after
+internal column scaling and uses the minimum-norm scaled solution when it is
+rank deficient. For a single covariate this reduces to
 
 $$
 \theta^* =
@@ -78,7 +95,7 @@ $$
 \Delta_{\text{CUPED}} =
 (\overline{Y}_T-\overline{Y}_C)
 -
-\theta^*(\overline{X}_T-\overline{X}_C).
+{\theta^*}^{\!\mathsf T}(\overline{X}_T-\overline{X}_C).
 $$
 
 ### CUPED and regression adjustment
@@ -97,6 +114,18 @@ This does not apply to pooled outcome-only residualization that omits treatment;
 correct Frisch--Waugh--Lovell residualization adjusts both outcome and treatment
 assignment.
 
+Kinkajou also has a private, development-stage ANCOVA2 comparison path. It
+centers covariates at their pooled means and fits separate control and
+treatment slopes, which is equivalent to a fully treatment-interacted
+regression. Its treatment contrast is exactly reproduced by FWL when both the
+outcome and treatment assignment are residualized against the complete set of
+nuisance regressors. It uses the same outcome transformations, relative-effect
+definition, bootstrap draws, and power machinery as CUPED.
+
+The private regression path is a sensitivity comparison, not a reason to
+choose whichever method produces a more favorable result. CUPED remains the
+stable public adjustment API while the regression interface is evaluated.
+
 The reported relative effect follows Nubank's formulation:
 
 $$
@@ -104,10 +133,12 @@ L_{\text{CUPED}} =
 \frac{\Delta_{\text{CUPED}}}{\overline{Y}_C}.
 $$
 
-The within-arm weighted coefficient is more robust than a naive pooled
-coefficient when group sizes or pre/post covariances differ. It is estimated
-again in every bootstrap sample. Its implementation scales the covariate
-internally so changing measurement units does not change the adjusted result.
+The within-arm weighted coefficients are more robust than naive pooled
+coefficients when group sizes or pre/post covariances differ. They are
+estimated again in every bootstrap sample. The implementation scales each
+covariate internally, so changing measurement units does not change the
+adjusted result. Constant and collinear directions use a stable minimum-norm
+solution.
 
 References:
 

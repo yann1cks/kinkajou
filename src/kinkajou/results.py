@@ -3,9 +3,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import polars as pl
+
+
+@dataclass(frozen=True)
+class AdjustmentCoefficient:
+    """One fitted coefficient from a covariate adjustment."""
+
+    adjustment: Literal["cuped", "regression_adjustment"]
+    covariate: str
+    scope: Literal["common", "control", "treatment"]
+    value: float
+
+    def as_dict(self) -> dict[str, str | float]:
+        """Return the coefficient as a serializable dictionary."""
+        return {
+            "adjustment": self.adjustment,
+            "covariate": self.covariate,
+            "scope": self.scope,
+            "value": self.value,
+        }
 
 
 @dataclass(frozen=True)
@@ -24,7 +43,7 @@ class AnalysisResult:
     relative_effect_status: str
     invalid_relative_resamples: int
     invalid_relative_resample_fraction: float
-    cuped_theta: float | None
+    adjustment_coefficients: tuple[AdjustmentCoefficient, ...]
     winsorization_lower_fraction: float | None
     winsorization_upper_fraction: float | None
     winsorization_lower_value: float | None
@@ -52,7 +71,7 @@ class AnalysisResult:
             "relative_effect_status": self.relative_effect_status,
             "invalid_relative_resamples": self.invalid_relative_resamples,
             "invalid_relative_resample_fraction": self.invalid_relative_resample_fraction,
-            "cuped_theta": self.cuped_theta,
+            "adjustment_coefficients": [coefficient.as_dict() for coefficient in self.adjustment_coefficients],
             "winsorization_lower_fraction": self.winsorization_lower_fraction,
             "winsorization_upper_fraction": self.winsorization_upper_fraction,
             "winsorization_lower_value": self.winsorization_lower_value,

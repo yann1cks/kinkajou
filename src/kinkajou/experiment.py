@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,14 +18,15 @@ from kinkajou.adjustments import (
     apply_adjustments,
     fit_winsorization,
     normalize_adjustments,
+    uses_covariate_adjustment,
 )
 from kinkajou.data import (
     IS_TREATMENT,
     POST_VALUE,
-    PRE_VALUE,
     UNIT_ID,
     VARIANT,
     ExperimentData,
+    normalize_covariates,
 )
 from kinkajou.resampling import bootstrap_effects, relative_status
 from kinkajou.results import AdjustmentComparisonResult, AnalysisResult, PowerResult
@@ -59,7 +60,7 @@ class Experiment:
         outcome_col: str,
         control_value: Any,
         treatment_value: Any,
-        covariate_col: str | None = None,
+        covariates: Sequence[str] | None = None,
     ) -> Experiment:
         """Create an experiment from an already unit-level relation.
 
@@ -74,8 +75,7 @@ class Experiment:
             outcome_col: Column containing post-period outcomes.
             control_value: Value identifying control units.
             treatment_value: Value identifying treatment units.
-            covariate_col: Optional column containing pre-period outcomes for
-                covariate adjustment.
+            covariates: Optional columns containing pre-period covariates.
 
         Returns:
             Experiment configured for local or Ibis-backed analysis.
@@ -85,9 +85,11 @@ class Experiment:
             ValueError: If required columns or experiment arms are missing, or
                 if the unit-level contract is violated.
         """
+        covariate_names = normalize_covariates(covariates)
         metadata = {
             "control_value": control_value,
             "treatment_value": treatment_value,
+            "covariates": list(covariate_names),
         }
         if _is_ibis_table(data):
             query = _normalize_ibis_units(
@@ -97,7 +99,7 @@ class Experiment:
                 outcome_col=outcome_col,
                 control_value=control_value,
                 treatment_value=treatment_value,
-                covariate_col=covariate_col,
+                covariates=covariate_names,
             )
             metadata["source"] = "ibis"
             return cls(metadata=metadata, _query=query)
@@ -108,7 +110,7 @@ class Experiment:
             outcome_col=outcome_col,
             control_value=control_value,
             treatment_value=treatment_value,
-            covariate_col=covariate_col,
+            covariates=covariate_names,
         )
         metadata["source"] = "local"
         return cls(data=local_data, metadata=metadata)
@@ -189,7 +191,7 @@ class Experiment:
         """Estimate absolute and relative effects with resampling inference.
 
         Args:
-            adjustment: Optional ordered winsorization and CUPED adjustments.
+            adjustment: Optional ordered winsorization and covariate adjustments.
             n_resamples: Number of bootstrap samples.
             alpha: Type-I error rate used for confidence intervals.
             seed: Optional random seed.
@@ -204,12 +206,13 @@ class Experiment:
         _validate_analysis_args(n_resamples, alpha)
         adjustments = normalize_adjustments(adjustment)
         data = self._resolved_data()
-        y_t, y_c, pre_t, pre_c = data.arrays()
+        y_t, y_c, x_t, x_c = data.arrays()
         return _analyze_arrays(
             y_t,
             y_c,
-            pre_t,
-            pre_c,
+            x_t,
+            x_c,
+            data.covariates,
             adjustments=adjustments,
             n_resamples=n_resamples,
             alpha=alpha,
@@ -241,7 +244,7 @@ class Experiment:
         """
         _validate_analysis_args(n_resamples, alpha)
         data = self._resolved_data()
-        y_t, y_c, pre_t, pre_c = data.arrays()
+        y_t, y_c, x_t, x_c = data.arrays()
         results = []
         for adjustment in adjustments:
             normalized = normalize_adjustments(adjustment)
@@ -249,8 +252,9 @@ class Experiment:
                 _analyze_arrays(
                     y_t,
                     y_c,
-                    pre_t,
-                    pre_c,
+                    x_t,
+                    x_c,
+                    data.covariates,
                     adjustments=normalized,
                     n_resamples=n_resamples,
                     alpha=alpha,
@@ -280,7 +284,7 @@ class Experiment:
             target_effect: Absolute difference or relative lift to simulate.
             effect_mode: Interpretation of `target_effect`, either `absolute`
                 or `relative`.
-            adjustment: Optional ordered winsorization and CUPED adjustments.
+            adjustment: Optional ordered winsorization and covariate adjustments.
             baseline: Whether to remove the observed arm difference with
                 `centered` or retain it with `observed`.
             centering: Additive or multiplicative method used for a centered
@@ -319,18 +323,20 @@ class Experiment:
         _validate_analysis_args(n_resamples, alpha)
         normalized_adjustments = normalize_adjustments(adjustment)
         rng = np.random.default_rng(seed)
-        y_t, y_c, pre_t, pre_c = self._resolved_data().arrays()
+        data = self._resolved_data()
+        y_t, y_c, x_t, x_c = data.arrays()
+        covariate_names = data.covariates
         if baseline == "centered":
             base_t, base_c = _center_power_baseline(y_t, y_c, centering)
-            if any(isinstance(value, Cuped) for value in normalized_adjustments):
-                base_pre_t, base_pre_c = _center_covariate_baseline(pre_t, pre_c)
+            if uses_covariate_adjustment(normalized_adjustments):
+                base_x_t, base_x_c = _center_covariate_baseline(x_t, x_c)
             else:
-                base_pre_t, base_pre_c = pre_t, pre_c
+                base_x_t, base_x_c = x_t, x_c
             effect_interpretation = "total"
             resolved_centering = centering
         else:
             base_t, base_c = y_t, y_c
-            base_pre_t, base_pre_c = pre_t, pre_c
+            base_x_t, base_x_c = x_t, x_c
             effect_interpretation = "incremental"
             resolved_centering = "none"
 
@@ -340,8 +346,9 @@ class Experiment:
         injected_effect, planned_effect = _calibrate_power_effect(
             base_t,
             base_c,
-            base_pre_t,
-            base_pre_c,
+            base_x_t,
+            base_x_c,
+            covariate_names,
             adjustments=normalized_adjustments,
             target_effect=target_effect,
             effect_mode=effect_mode,
@@ -360,8 +367,9 @@ class Experiment:
                 result = _analyze_arrays(
                     sim_t,
                     sim_c,
-                    base_pre_t[t_idx],
-                    base_pre_c[c_idx],
+                    base_x_t[t_idx],
+                    base_x_c[c_idx],
+                    covariate_names,
                     adjustments=normalized_adjustments,
                     n_resamples=n_resamples,
                     alpha=alpha,
@@ -400,14 +408,16 @@ class Experiment:
             return self.data
         if self._query is None:
             raise RuntimeError("Experiment has no Ibis query.")
-        return ExperimentData(_collect_query(self._query))
+        covariates = tuple(self.metadata.get("covariates", ()))
+        return ExperimentData(_collect_query(self._query), covariates=covariates)
 
 
 def _analyze_arrays(
     y_t: np.ndarray,
     y_c: np.ndarray,
-    pre_t: np.ndarray,
-    pre_c: np.ndarray,
+    x_t: np.ndarray,
+    x_c: np.ndarray,
+    covariate_names: tuple[str, ...],
     *,
     adjustments: tuple[Adjustment, ...],
     n_resamples: int,
@@ -419,8 +429,9 @@ def _analyze_arrays(
     estimate = apply_adjustments(
         y_t,
         y_c,
-        pre_t,
-        pre_c,
+        x_t,
+        x_c,
+        covariate_names,
         adjustments,
         fitted_winsorization=fitted_winsorization,
     )
@@ -428,8 +439,9 @@ def _analyze_arrays(
     bootstrap = bootstrap_effects(
         y_t,
         y_c,
-        pre_t,
-        pre_c,
+        x_t,
+        x_c,
+        covariate_names,
         adjustments=adjustments,
         n_resamples=n_resamples,
         alpha=alpha,
@@ -454,7 +466,7 @@ def _analyze_arrays(
         relative_effect_status=effect_status,
         invalid_relative_resamples=invalid_relative_resamples,
         invalid_relative_resample_fraction=invalid_relative_resample_fraction,
-        cuped_theta=estimate.cuped_theta,
+        adjustment_coefficients=estimate.adjustment_coefficients,
         winsorization_lower_fraction=estimate.winsorization_lower_fraction,
         winsorization_upper_fraction=estimate.winsorization_upper_fraction,
         winsorization_lower_value=estimate.winsorization_lower_value,
@@ -484,8 +496,9 @@ def _detected(result: AnalysisResult, effect_mode: str) -> bool:
 def _calibrate_power_effect(
     y_treatment: np.ndarray,
     y_control: np.ndarray,
-    pre_treatment: np.ndarray,
-    pre_control: np.ndarray,
+    covariates_treatment: np.ndarray,
+    covariates_control: np.ndarray,
+    covariate_names: tuple[str, ...],
     *,
     adjustments: tuple[Adjustment, ...],
     target_effect: float,
@@ -499,8 +512,9 @@ def _calibrate_power_effect(
         estimate = apply_adjustments(
             transformed_treatment,
             y_control,
-            pre_treatment,
-            pre_control,
+            covariates_treatment,
+            covariates_control,
+            covariate_names,
             adjustments,
         )
         effect = estimate.relative_effect if effect_mode == "relative" else estimate.absolute_effect
@@ -624,15 +638,19 @@ def _center_power_baseline(
 
 
 def _center_covariate_baseline(
-    pre_treatment: np.ndarray,
-    pre_control: np.ndarray,
+    covariates_treatment: np.ndarray,
+    covariates_control: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    if not np.isfinite(pre_treatment).all() or not np.isfinite(pre_control).all():
-        raise ValueError("CUPED power planning requires finite pre-period values for all units.")
-    mean_t = float(np.mean(pre_treatment))
-    mean_c = float(np.mean(pre_control))
-    common_mean = float((np.sum(pre_treatment) + np.sum(pre_control)) / (pre_treatment.size + pre_control.size))
-    return pre_treatment - mean_t + common_mean, pre_control - mean_c + common_mean
+    if not np.isfinite(covariates_treatment).all() or not np.isfinite(covariates_control).all():
+        raise ValueError("Covariate-adjusted power planning requires finite pre-period values for all units.")
+    if covariates_treatment.shape[1] == 0:
+        return covariates_treatment.copy(), covariates_control.copy()
+    mean_t = np.mean(covariates_treatment, axis=0)
+    mean_c = np.mean(covariates_control, axis=0)
+    common_mean = (np.sum(covariates_treatment, axis=0) + np.sum(covariates_control, axis=0)) / (
+        covariates_treatment.shape[0] + covariates_control.shape[0]
+    )
+    return covariates_treatment - mean_t + common_mean, covariates_control - mean_c + common_mean
 
 
 def _normalize_ibis_units(
@@ -643,28 +661,20 @@ def _normalize_ibis_units(
     outcome_col: str,
     control_value: Any,
     treatment_value: Any,
-    covariate_col: str | None,
+    covariates: tuple[str, ...],
 ) -> Any:
-    required = [unit_col, treatment_col, outcome_col]
-    if covariate_col is not None:
-        required.append(covariate_col)
+    required = [unit_col, treatment_col, outcome_col, *covariates]
     missing = [column for column in required if column not in table.columns]
     if missing:
         raise ValueError(f"Input Ibis relation is missing required columns: {', '.join(missing)}.")
 
-    if covariate_col is None:
-        import ibis
-
-        pre_value = ibis.null().cast("float64").name(PRE_VALUE)
-    else:
-        pre_value = table[covariate_col].cast("float64").name(PRE_VALUE)
     filtered = table.filter(table[treatment_col].isin([control_value, treatment_value]))
     return filtered.select(
         table[unit_col].name(UNIT_ID),
         table[treatment_col].name(VARIANT),
         (table[treatment_col] == treatment_value).name(IS_TREATMENT),
-        pre_value,
         table[outcome_col].cast("float64").name(POST_VALUE),
+        *(table[column].cast("float64").name(column) for column in covariates),
     )
 
 

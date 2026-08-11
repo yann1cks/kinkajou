@@ -34,8 +34,9 @@ class BootstrapResult:
 def bootstrap_effects(
     y_treatment: np.ndarray,
     y_control: np.ndarray,
-    pre_treatment: np.ndarray,
-    pre_control: np.ndarray,
+    covariates_treatment: np.ndarray,
+    covariates_control: np.ndarray,
+    covariate_names: tuple[str, ...],
     *,
     adjustments: tuple[Adjustment, ...],
     n_resamples: int,
@@ -46,8 +47,8 @@ def bootstrap_effects(
     """Bootstrap arms independently and refit only sample-fitted adjustments."""
     rng = np.random.default_rng(seed)
     y_t, y_c = validate_groups(y_treatment, y_control)
-    pre_t = np.asarray(pre_treatment, dtype=float)
-    pre_c = np.asarray(pre_control, dtype=float)
+    x_t = np.asarray(covariates_treatment, dtype=float)
+    x_c = np.asarray(covariates_control, dtype=float)
     fitted = fitted_winsorization or fit_winsorization(y_t, y_c, adjustments)
     if fitted is not None:
         y_t, y_c = apply_fitted_winsorization(y_t, y_c, fitted)
@@ -62,8 +63,9 @@ def bootstrap_effects(
         estimate = apply_adjustments(
             y_t[t_idx],
             y_c[c_idx],
-            pre_t[t_idx],
-            pre_c[c_idx],
+            x_t[t_idx],
+            x_c[c_idx],
+            covariate_names,
             sample_adjustments,
         )
         absolute_estimates[index] = estimate.absolute_effect

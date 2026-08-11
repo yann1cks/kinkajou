@@ -19,13 +19,13 @@ def unit_frame() -> pl.DataFrame:
     )
 
 
-def make_experiment(df: object | None = None) -> Experiment:
+def make_experiment(df: object | None = None, *, covariates: list[str] | None = None) -> Experiment:
     return Experiment.from_units(
         unit_frame() if df is None else df,
         unit_col="customer_id",
         treatment_col="variant",
         outcome_col="post_value",
-        covariate_col="pre_value",
+        covariates=["pre_value"] if covariates is None else covariates,
         control_value="control",
         treatment_value="treatment",
     )

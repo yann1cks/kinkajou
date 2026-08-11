@@ -6,7 +6,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from kinkajou import Experiment
+from kinkajou import Cuped, Experiment
 
 
 def test_from_units_keeps_custom_ibis_query_lazy_until_collection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -41,7 +41,10 @@ def test_from_units_keeps_custom_ibis_query_lazy_until_collection(monkeypatch: p
     assignments = con.create_table("assignments_test", assignments_df)
 
     pre_events = events.filter((events.event_ts >= "2026-01-01") & (events.event_ts < "2026-02-01"))
-    pre = pre_events.group_by("customer_id").aggregate(pre_value=pre_events.revenue.sum())
+    pre = pre_events.group_by("customer_id").aggregate(
+        pre_value=pre_events.revenue.sum(),
+        pre_orders=pre_events.revenue.count(),
+    )
     post_events = events.filter((events.event_ts >= "2026-02-01") & (events.event_ts < "2026-03-01"))
     post = post_events.group_by("customer_id").aggregate(post_value=post_events.revenue.sum())
     assigned_pre = assignments.left_join(pre, "customer_id")
@@ -49,6 +52,7 @@ def test_from_units_keeps_custom_ibis_query_lazy_until_collection(monkeypatch: p
         assigned_pre.customer_id,
         assigned_pre.variant,
         assigned_pre.pre_value,
+        assigned_pre.pre_orders,
         post.post_value,
     )
 
@@ -57,7 +61,7 @@ def test_from_units_keeps_custom_ibis_query_lazy_until_collection(monkeypatch: p
         unit_col="customer_id",
         treatment_col="variant",
         outcome_col="post_value",
-        covariate_col="pre_value",
+        covariates=["pre_value", "pre_orders"],
         control_value="control",
         treatment_value="treatment",
     )
@@ -69,8 +73,9 @@ def test_from_units_keeps_custom_ibis_query_lazy_until_collection(monkeypatch: p
     with pytest.raises(RuntimeError, match="Could not materialize"):
         exp.materialize("normalized_units_test")
     exp.materialize("normalized_units_test", overwrite=True)
-    assert exp.collect().sort("unit_id").select("pre_value", "post_value").to_dict(as_series=False) == {
+    assert exp.collect().sort("unit_id").select("pre_value", "pre_orders", "post_value").to_dict(as_series=False) == {
         "pre_value": [10.0, 20.0, 8.0, 12.0],
+        "pre_orders": [1.0, 1.0, 1.0, 1.0],
         "post_value": [11.0, 20.5, 9.0, 13.5],
     }
 
@@ -83,6 +88,6 @@ def test_from_units_keeps_custom_ibis_query_lazy_until_collection(monkeypatch: p
         return original_collect(query)
 
     monkeypatch.setattr(experiment_module, "_collect_query", counting_collect)
-    exp.compare_adjustments(n_resamples=40, seed=4)
+    exp.compare_adjustments(adjustments=(None, Cuped(["pre_value", "pre_orders"])), n_resamples=40, seed=4)
 
     assert collection_count == 1

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import polars as pl
 import pyarrow as pa
 import pytest
@@ -66,7 +68,64 @@ def test_from_units_rejects_missing_outcomes_and_duplicate_units() -> None:
             unit_col="customer_id",
             treatment_col="variant",
             outcome_col="post_value",
-            covariate_col="pre_value",
+            covariates=["pre_value"],
             control_value="control",
             treatment_value="treatment",
         )
+
+
+def test_from_units_preserves_multiple_named_covariates() -> None:
+    frame = unit_frame().with_columns((pl.col("pre_value") / 2.0).alias("pre_orders"))
+    experiment = make_experiment(frame, covariates=["pre_value", "pre_orders"])
+
+    assert experiment.data is not None
+    assert experiment.data.covariates == ("pre_value", "pre_orders")
+    y_t, y_c, x_t, x_c = experiment.data.arrays()
+    assert y_t.shape == (2,)
+    assert y_c.shape == (2,)
+    assert x_t.shape == (2, 2)
+    assert x_c.shape == (2, 2)
+    assert experiment.unit_data().columns == [
+        "unit_id",
+        "variant",
+        "is_treatment",
+        "post_value",
+        "pre_value",
+        "pre_orders",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("covariates", "error", "message"),
+    [
+        (["pre_value", "pre_value"], ValueError, "duplicate"),
+        ("pre_value", TypeError, "sequence"),
+        (["missing"], ValueError, "missing required"),
+        (["post_value"], ValueError, "reserved"),
+        (["customer_id"], ValueError, "must not duplicate"),
+    ],
+)
+def test_from_units_rejects_invalid_covariate_configuration(
+    covariates: Sequence[str],
+    error: type[Exception],
+    message: str,
+) -> None:
+    with pytest.raises(error, match=message):
+        Experiment.from_units(
+            unit_frame(),
+            unit_col="customer_id",
+            treatment_col="variant",
+            outcome_col="post_value",
+            covariates=covariates,
+            control_value="control",
+            treatment_value="treatment",
+        )
+
+
+@pytest.mark.parametrize("bad_value", [None, float("inf")])
+def test_from_units_rejects_invalid_covariate_values(bad_value: float | None) -> None:
+    frame = unit_frame().with_columns(
+        pl.when(pl.col("customer_id") == 1).then(pl.lit(bad_value)).otherwise(pl.col("pre_value")).alias("pre_value")
+    )
+    with pytest.raises(ValueError, match="Covariate 'pre_value'"):
+        make_experiment(frame)

@@ -1,9 +1,9 @@
 # Usage
 
 Kinkajou expects one row per independently randomized experimental unit. The
-outcome must be present; the pre-experiment covariate is optional unless CUPED
-adjustment is requested. Cluster-randomized data must currently be aggregated
-to one row per randomization cluster before analysis.
+outcome must be present; named pre-experiment covariates are optional unless
+CUPED adjustment is requested. Cluster-randomized data must currently be
+aggregated to one row per randomization cluster before analysis.
 
 ```python
 import polars as pl
@@ -15,6 +15,7 @@ units = pl.DataFrame(
         "customer_id": [1, 2, 3, 4],
         "variant": ["control", "control", "treatment", "treatment"],
         "pre_revenue": [10.0, 20.0, 8.0, 12.0],
+        "pre_orders": [1.0, 3.0, 1.0, 2.0],
         "post_revenue": [11.0, 20.5, 9.0, 13.5],
     }
 )
@@ -24,7 +25,7 @@ experiment = Experiment.from_units(
     unit_col="customer_id",
     treatment_col="variant",
     outcome_col="post_revenue",
-    covariate_col="pre_revenue",
+    covariates=["pre_revenue"],
     control_value="control",
     treatment_value="treatment",
 )
@@ -57,6 +58,32 @@ adjustments = [
     Cuped(),
 ]
 ```
+
+Experiments may register multiple pre-treatment covariates. In that case the
+analysis must explicitly select the CUPED subset:
+
+```python
+experiment = Experiment.from_units(
+    units,
+    unit_col="customer_id",
+    treatment_col="variant",
+    outcome_col="post_revenue",
+    covariates=["pre_revenue", "pre_orders"],
+    control_value="control",
+    treatment_value="treatment",
+)
+
+result = experiment.analyze(
+    adjustment=Cuped(covariates=["pre_revenue", "pre_orders"]),
+    n_resamples=9_999,
+    seed=42,
+)
+```
+
+`Cuped()` remains shorthand when exactly one covariate is registered. With
+multiple available covariates, an explicit list prevents accidental changes
+to the adjustment specification. Fitted values are returned in
+`result.adjustment_coefficients`, one common coefficient per CUPED covariate.
 
 See [Statistical methods](statistics.md) for the precise effect definitions,
 resampling behavior, CUPED coefficient, and power-planning baselines.
