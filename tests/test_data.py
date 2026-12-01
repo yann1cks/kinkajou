@@ -28,6 +28,12 @@ def test_from_units_accepts_polars_and_preserves_zero_outcomes() -> None:
     unit_data = exp.unit_data().sort("unit_id")
     assert unit_data.height == 5
     assert unit_data.filter(pl.col("unit_id") == 5)["post_value"].item() == 0.0
+    with pytest.raises(ValueError, match="no Ibis query"):
+        exp.query()
+    with pytest.raises(ValueError, match="no Ibis query"):
+        exp.sql()
+    with pytest.raises(ValueError, match="no Ibis query"):
+        exp.materialize("not_available")
 
 
 @pytest.mark.parametrize("dataframe_type", ["pandas", "pyarrow"])

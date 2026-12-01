@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add OpenSpec project workflows and a full baseline of current behavioral
+  contracts for spec-driven development.
 - Add this project changelog as the source of truth for notable release changes.
 - Add support for multiple named pre-treatment covariates and multivariate
   variance-optimal CUPED adjustment.

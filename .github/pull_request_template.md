@@ -2,6 +2,12 @@
 
 <!-- 1-3 sentences. Link the issue if there is one. -->
 
+## OpenSpec Change
+
+<!-- Link the archived change path, for example
+openspec/changes/archive/YYYY-MM-DD-change-name/. Use N/A for a trivial fix or
+documentation-only change and briefly explain the exemption. -->
+
 ## AI Provenance
 
 <!-- Remove this section for human-authored PRs. -->
@@ -13,5 +19,7 @@
 ## Checklist
 
 - [ ] Addresses exactly one issue or feature
+- [ ] OpenSpec change is archived in this PR, or the exemption is documented
+- [ ] Canonical specs match the implemented behavior
 - [ ] New or changed behavior has test coverage
 - [ ] Diff contains only changes for this task

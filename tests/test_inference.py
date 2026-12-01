@@ -119,6 +119,8 @@ def test_compare_adjustments_returns_plain_and_cuped_analyses() -> None:
     comparison = make_experiment().compare_adjustments(n_resamples=40, seed=4)
 
     assert comparison.to_polars()["adjustments"].to_list() == [[], ["cuped"]]
+    assert comparison.to_pandas().shape[0] == 2
+    assert len(comparison.summary()) == 2
     assert len(comparison.as_dict()["results"]) == 2
 
 

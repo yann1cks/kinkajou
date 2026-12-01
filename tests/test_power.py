@@ -40,6 +40,7 @@ def test_plan_power_shape_and_reproducibility() -> None:
 
     assert result.as_dicts() == again.as_dicts()
     assert result.to_polars().height == 2
+    assert result.to_pandas().shape[0] == 2
     assert set(result.to_polars()["sample_size_per_group"].to_list()) == {8, 12}
     assert result.to_polars()["simulated_total_effect"].to_list() == pytest.approx([2.0, 2.0])
     assert result.to_polars()["effect_interpretation"].to_list() == ["total", "total"]

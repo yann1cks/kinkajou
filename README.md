@@ -53,6 +53,19 @@ uv run ruff check .
 uv run ty check .
 ```
 
+Features, behavior changes, and substantial refactors use
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) before implementation. The
+CLI is installed separately from the Python environment:
+
+```bash
+npm install -g @fission-ai/openspec@1.6.0
+just spec-check
+```
+
+See [Contributing](CONTRIBUTING.md#specification-workflow) for the proposal,
+implementation, sync, and archive workflow. Trivial fixes and
+documentation-only changes may bypass OpenSpec.
+
 Documentation is built with Zensical:
 
 ```bash

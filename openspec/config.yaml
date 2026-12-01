@@ -1,0 +1,41 @@
+schema: spec-driven
+
+context: |
+  Kinkajou is a typed Python 3.12+ library for frequentist analysis and
+  power planning for randomized customer-level experiments.
+  The package uses uv, NumPy, Polars, Narwhals, and Ibis. Documentation uses
+  Zensical and Google-style docstrings. Quality checks use pytest, Ruff, ty,
+  and coverage; `just qa` is the canonical full local check.
+  Preserve backwards compatibility for the exported Python API and serialized
+  result shapes unless an approved change explicitly introduces a break.
+  Each input row represents one independently randomized unit. Clustered data
+  must be aggregated to the randomization unit before analysis.
+  GitHub issues capture problem intake, OpenSpec captures the reviewed change
+  contract, and CHANGELOG.md remains the source of truth for release notes.
+
+rules:
+  proposal:
+    - State whether the public Python API or serialized result schema changes.
+    - Keep the change focused on one issue or feature and identify non-goals.
+    - Identify documentation and changelog impact for user-visible changes.
+  specs:
+    - Describe observable behavior with testable requirements and scenarios.
+    - Preserve statistical estimands, resampling semantics, and numerical invariants unless the proposal explicitly changes them.
+    - Distinguish supported public contracts from deliberately baselined private statistical behavior.
+  design:
+    - Explain compatibility implications and the tests that protect statistical behavior.
+    - Prefer existing package patterns and dependencies over new abstractions.
+  tasks:
+    - Include focused tests for changed behavior.
+    - Include documentation and CHANGELOG.md updates when behavior is user-visible.
+    - End with `just qa`, `just docs-build`, and `just spec-check` verification.
+
+operations:
+  apply:
+    guidance:
+      - Run focused tests while implementing, then run the complete verification commands.
+      - Do not change public behavior that is outside the approved proposal and delta specs.
+  archive:
+    guidance:
+      - Archive inside the implementation pull request after all tasks and specs are current.
+      - Ensure the archived change and canonical specs are committed together.

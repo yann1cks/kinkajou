@@ -7,6 +7,7 @@ list:
 alias b := build
 alias c := clean
 alias d := docs-serve
+alias sc := spec-check
 alias t := test
 alias tc := type-check
 
@@ -63,6 +64,15 @@ docs-serve:
 # Build docs (strict mode, fails on warnings)
 docs-build:
     uv run --group docs zensical build --clean
+
+# Strictly validate all active OpenSpec changes and canonical specs
+spec-check:
+    openspec validate --all --strict
+
+# List active OpenSpec changes and canonical specs
+spec-list:
+    openspec list
+    openspec list --specs
 
 # Build the project, useful for checking that packaging is correct
 build:
